@@ -311,9 +311,17 @@ akta_server <- function(id) {
             show_percent_b       = input$show_pctb,
             highlight_fractions  = NULL,   # we draw highlights ourselves
             save_plot            = FALSE,
+            display              = FALSE,   # don't print() inside Shiny
             theme                = input$theme,
             line_width           = input$linewidth
           )
+          missing_traces <- attr(p, "missing_traces")
+          if (length(missing_traces))
+            shiny::showNotification(sprintf(
+              "Not found in %s: %s - nothing drawn for %s.",
+              cf$name[1], paste(missing_traces, collapse = ", "),
+              if (length(missing_traces) == 1) "it" else "them"),
+              type = "warning", duration = 8)
 
           # Layer the user's highlight groups on top of the plot. Doing
           # this here (rather than in the helper) lets us paint multiple

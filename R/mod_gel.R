@@ -36,6 +36,9 @@
   custom     = c()
 )
 
+# TIFF exports are the PNG layout (96 dpi) redrawn at 300 dpi.
+GEL_TIFF_SCALE <- 300 / 96
+
 
 # -- UI -----------------------------------------------------------------------
 gel_ui <- function(id) {
@@ -232,7 +235,7 @@ gel_ui <- function(id) {
               ),
               lab_card(
                 step_title(3, "Mark Ladder Bands"),
-                info_box("Click a band on the preview, enter its MW, then click Add."),
+                info_box("Click a band on the preview, then type its kDa in the Ladder Bands panel on the right."),
                 shiny::selectInput(ns("western_mode"), "Preview Click Mode",
                   choices = c("Crop" = "crop", "Mark Ladder Bands" = "ladder"),
                   selected = "crop", width = "100%"),
@@ -766,8 +769,13 @@ gel_server <- function(id) {
     # ====================================================================
     # GEL: PNG / TIFF exports
     # ====================================================================
+    # PNG is drawn at 96 dpi. TIFF is the SAME layout drawn at 300 dpi, i.e.
+    # on a canvas GEL_TIFF_SCALE times larger. (It used to put 300-dpi text
+    # on the 96-dpi canvas, so every label came out ~3x too big and was
+    # clipped.)
     .render_to_device <- function(file, device = c("png","tiff")) {
       device <- match.arg(device)
+      k  <- if (device == "tiff") GEL_TIFF_SCALE else 1
       lm <- shiny::isolate(state$ladder_markers)
       wm <- shiny::isolate(state$well_markers)
       dims <- .gel_compute_canvas(
@@ -778,7 +786,7 @@ gel_server <- function(id) {
         well_offset    = input$well_offset,
         text_angle     = as.numeric(input$text_angle %||% "45"),
         fontsize       = input$fontsize,
-        left_pad_use_fontsize_floor = (device == "png")
+        left_pad_use_fontsize_floor = TRUE
       )
       bg_color <- if (input$bg_color == "white") "white"
                   else if (device == "tiff") "transparent" else NA
@@ -789,10 +797,13 @@ gel_server <- function(id) {
           units = "px", bg = bg_color, res = 96)
       } else {
         grDevices::tiff(file,
-          width = dims$total_width, height = dims$total_height,
-          units = "px", bg = bg_color, res = 300,
+          width = round(dims$total_width * k), height = round(dims$total_height * k),
+          units = "px", bg = bg_color, res = 96 * k,
           compression = "lzw")
       }
+      dev_out <- grDevices::dev.cur()
+      on.exit(if (dev_out %in% grDevices::dev.list()) grDevices::dev.off(dev_out),
+              add = TRUE)
       .gel_render_annotated(
         image          = state$image,
         image_width    = state$image_width,
@@ -804,9 +815,9 @@ gel_server <- function(id) {
         well_offset    = input$well_offset,
         text_angle     = as.numeric(input$text_angle %||% "45"),
         bg_color       = input$bg_color,
-        left_pad_use_fontsize_floor = (device == "png")
+        left_pad_use_fontsize_floor = TRUE
       )
-      grDevices::dev.off()
+      # (device closed by the on.exit above, by number)
     }
 
     output$export <- shiny::downloadHandler(
@@ -999,6 +1010,29 @@ gel_server <- function(id) {
       }
     })
 
+    # Save typed kDa values into state. Previously nothing did: the boxes
+    # were only read at export, so the preview never showed them and every
+    # box was blanked whenever the list redrew (i.e. on every new band).
+    # Only a box whose value CHANGED since last seen is applied - after a
+    # delete, box i briefly still holds the old band i's value until the
+    # browser redraws, and writing that back would mislabel a band.
+    western_seen <- new.env(parent = emptyenv())
+    shiny::observe({
+      m <- state$western_ladder_markers
+      if (!nrow(m)) return()
+      for (i in seq_len(nrow(m))) {
+        key <- paste0("wmw_", i)
+        v   <- input[[key]]
+        if (is.null(v)) next
+        changed <- !identical(western_seen[[key]], v)
+        western_seen[[key]] <- v
+        if (!changed) next
+        new_mw <- if (is.na(v) || v < 0) 0 else v
+        if (!isTRUE(m$mw[i] == new_mw))
+          state$western_ladder_markers$mw[i] <- new_mw
+      }
+    })
+
     # ---- Western preview render ---------------------------------------
     output$western_preview <- shiny::renderPlot({
       shiny::req(state$western_image)
@@ -1012,7 +1046,8 @@ gel_server <- function(id) {
       graphics::rasterImage(rast, 0, 0, info$width, info$height)
       for (cr in state$western_crop_corners)
         graphics::points(cr$x, cr$y, pch = 3, col = "#00C2FF", cex = 2.5, lwd = 2)
-      m <- shiny::isolate(state$western_ladder_markers)
+      # Reactive (not isolated) so typed kDa labels appear as you type.
+      m <- state$western_ladder_markers
       if (nrow(m) > 0) for (i in seq_len(nrow(m))) {
         graphics::points(m$x[i], m$y[i], pch = 16, col = "#FF7B47", cex = 1.2)
         if (!is.na(m$mw[i]) && m$mw[i] > 0)
@@ -1035,44 +1070,40 @@ gel_server <- function(id) {
         # First write the labelled gel as the base PNG
         .render_to_device(file, "png")
         # Then stack the western underneath
-        tryCatch(
+        ok <- tryCatch({
           .gel_stack_western(state = state, input = input,
-                             gel_png_path = file, format = "png"),
-          error = function(e)
-            shiny::showNotification(paste("Export error:", e$message),
-                                    type = "error", duration = 5))
-        shiny::showNotification("\u2713 Gel+Western exported!",
-                                type = "message", duration = 3)
+                             gel_png_path = file, format = "png")
+          TRUE
+        }, error = function(e) {
+          shiny::showNotification(paste("Export error:", e$message),
+                                  type = "error", duration = 5)
+          FALSE
+        })
+        if (ok) shiny::showNotification("\u2713 Gel+Western exported!",
+                                        type = "message", duration = 3)
       })
 
+    # Same stitch as the PNG, at 300 dpi. This used to stretch the western
+    # across the whole canvas with no kDa or antibody labels, and its
+    # image_write() call passed an argument magick doesn't accept, so it
+    # always failed and the download held the gel alone.
     output$stitch_tiff <- shiny::downloadHandler(
       filename = function() ts_filename("gel_western", "tiff"),
       content  = function(file) {
         shiny::req(state$image)
         .render_to_device(file, "tiff")
-        tryCatch({
-          wt <- .western_processed(shiny::isolate(state$western_image),
-                                   shiny::isolate(input$western_contrast))
-          if (!is.null(wt)) {
-            gi  <- magick::image_read(file)
-            gw  <- as.integer(magick::image_info(gi)$width)
-            sw  <- as.integer(magick::image_info(wt)$width)
-            sh  <- as.integer(magick::image_info(wt)$height)
-            nh  <- max(1L, round(sh * gw / sw))
-            wt  <- magick::image_resize(wt, sprintf("%dx%d!", gw, nh))
-            gc2 <- shiny::isolate(input$gap_color)
-            bg2 <- if (!is.null(gc2) && gc2 != "none") gc2 else "none"
-            gp  <- magick::image_blank(gw,
-              max(1L, as.integer(shiny::isolate(input$gap_px))), color = bg2)
-            magick::image_write(magick::image_append(c(gi, gp, wt), stack = TRUE),
-              path = file, format = "tiff",
-              options = c("compression=lzw"))
-          }
-        }, error = function(e)
+        ok <- tryCatch({
+          .gel_stack_western(state = state, input = input,
+                             gel_png_path = file, format = "tiff",
+                             scale = GEL_TIFF_SCALE)
+          TRUE
+        }, error = function(e) {
           shiny::showNotification(paste("TIFF stitch error:", e$message),
-                                  type = "error", duration = 5))
-        shiny::showNotification("\u2713 TIFF exported successfully!",
-                                type = "message", duration = 3)
+                                  type = "error", duration = 5)
+          FALSE
+        })
+        if (ok) shiny::showNotification("\u2713 TIFF exported successfully!",
+                                        type = "message", duration = 3)
       })
 
     # ====================================================================
@@ -1166,15 +1197,26 @@ gel_server <- function(id) {
 # is closed and the temp file removed before returning.
 .gel_measure_widths_px <- function(labels, cex) {
   if (length(labels) == 0) return(numeric(0))
-  tmp <- tempfile(fileext = ".pdf")
+  # This is called while an export device is open (from inside
+  # .gel_render_annotated). Closing the temporary device makes R switch to
+  # "the next open device", which is NOT necessarily the one that was
+  # current - if any other device exists (e.g. one left open by a print()),
+  # the rest of the gel was drawn there and the export came out as an empty
+  # file. Close our device by number and put the caller's device back.
+  prev <- grDevices::dev.cur()
+  tmp  <- tempfile(fileext = ".pdf")
   grDevices::pdf(tmp, width = 7, height = 7)
+  mine <- grDevices::dev.cur()
+  on.exit({
+    grDevices::dev.off(mine)
+    if (prev > 1L) grDevices::dev.set(prev)
+    unlink(tmp)
+  }, add = TRUE)
   graphics::par(mar = c(0, 0, 0, 0))
   plot.new()
   widths_in <- vapply(labels, function(s)
     graphics::strwidth(s, units = "inches", cex = cex),
     numeric(1))
-  grDevices::dev.off()
-  unlink(tmp)
   widths_in * 96
 }
 
@@ -1269,9 +1311,14 @@ gel_server <- function(id) {
                               text_angle, fontsize,
                               left_pad_use_fontsize_floor)
   graphics::par(mar = c(0, 0, 0, 0))
+  # xaxs/yaxs = "i" so one user unit is exactly one layout pixel, as the
+  # padding maths assumes. R's default adds 4% either side, which shrank
+  # the gel inside its canvas and made exact alignment with the western
+  # impossible.
   plot(1, type = "n",
        xlim = c(0, dims$total_width),
        ylim = c(0, dims$total_height),
+       xaxs = "i", yaxs = "i",
        xlab = "", ylab = "", axes = FALSE, asp = 1)
 
   if (identical(bg_color, "white"))
@@ -1361,72 +1408,69 @@ gel_server <- function(id) {
   }
 }
 
-# Stitch the labelled western blot underneath an already-written gel PNG.
-# Side effect: overwrites `gel_png_path` with the combined image. Mirrors
-# the original `.gel_stack_western()` exactly.
+# Stitch the labelled western blot underneath an already-written gel image.
+# Side effect: overwrites `gel_png_path` with the combined image.
+#
+# Works in the gel's own layout units (96-dpi pixels) and multiplies by
+# `scale` for output, so the 300-dpi TIFF is the PNG at higher resolution.
+# The western is placed at the gel IMAGE's left edge and width (taken from
+# .gel_compute_canvas, the same function that laid out the gel), so its
+# lanes sit under the gel's lanes. It used to span the gel's label margin
+# on the right as well, stretching it out of register.
 .gel_stack_western <- function(state, input, gel_png_path,
-                               format = c("png", "tiff")) {
+                               format = c("png", "tiff"), scale = 1) {
   format   <- match.arg(format)
   west_src <- .western_processed(shiny::isolate(state$western_image),
                                  shiny::isolate(input$western_contrast))
   if (is.null(west_src)) return(gel_png_path)
 
-  gap_px  <- max(0L, as.integer(shiny::isolate(input$gap_px)))
+  px      <- function(v) as.integer(round(v * scale))   # layout px -> output px
+  gap_px  <- px(max(0L, as.integer(shiny::isolate(input$gap_px) %||% 10L)))
   gap_col <- shiny::isolate(input$gap_color)
   bg      <- if (!is.null(gap_col) && gap_col != "none") gap_col else "none"
+  fsize   <- shiny::isolate(input$fontsize) %||% 20
+  cex_val <- fsize / 12
+  font    <- if (isTRUE(shiny::isolate(input$bold))) 2 else 1
 
-  gel_img <- magick::image_read(gel_png_path)
-  gel_w   <- as.integer(magick::image_info(gel_img)$width)
+  dims <- .gel_compute_canvas(
+    image_width    = shiny::isolate(state$image_width),
+    image_height   = shiny::isolate(state$image_height),
+    ladder_markers = shiny::isolate(state$ladder_markers),
+    well_markers   = shiny::isolate(state$well_markers),
+    ladder_offset  = shiny::isolate(input$ladder_offset) %||% 60,
+    well_offset    = shiny::isolate(input$well_offset)   %||% 40,
+    text_angle     = as.numeric(shiny::isolate(input$text_angle) %||% "45"),
+    fontsize       = fsize,
+    left_pad_use_fontsize_floor = TRUE)
 
-  gel_lad  <- shiny::isolate(state$ladder_markers)
-  lad_off  <- if (!is.null(input$ladder_offset))
-                shiny::isolate(input$ladder_offset) else 60L
-  fsize    <- if (!is.null(input$fontsize))
-                shiny::isolate(input$fontsize) else 20L
-  cex_val  <- fsize / 12
-
-  # Left pad on the western matches what the gel above already had. We
-  # measure the gel's ladder labels (which is what the gel canvas was
-  # padded for) so the western and gel stay aligned.
-  left_pad <- if (nrow(gel_lad) > 0) {
-    gel_labels <- paste0(gel_lad$mw, " kDa")
-    measured   <- max(.gel_measure_widths_px(gel_labels, cex_val), 0)
-    as.integer(max(measured + lad_off + 12, lad_off + 20L))
-  } else 0L
-  west_w <- max(1L, gel_w - left_pad)
+  gel_img  <- magick::image_read(gel_png_path)
+  gel_w    <- as.integer(magick::image_info(gel_img)$width)
+  left_pad <- px(dims$left_pad)
+  west_w   <- max(1L, px(dims$img_width))
 
   src_w <- as.integer(magick::image_info(west_src)$width)
   src_h <- as.integer(magick::image_info(west_src)$height)
   new_h <- max(1L, round(src_h * west_w / src_w))
 
-  # Re-read MW values from the numeric inputs (user may have edited after marking)
   w_marks <- shiny::isolate(state$western_ladder_markers)
-  if (nrow(w_marks) > 0) {
-    for (i in seq_len(nrow(w_marks))) {
-      v <- shiny::isolate(input[[paste0("wmw_", i)]])
-      if (!is.null(v) && !is.na(v) && v > 0) w_marks$mw[i] <- v
-    }
-  }
 
   ab <- trimws(shiny::isolate(input$western_antibody) %||% "")
-  # Antibody label column: measure the text width directly rather than
-  # estimate from character count. The rotated/horizontal placement just
-  # needs the rendered width plus a margin.
-  ab_col_w <- if (nchar(ab) > 0) {
-    ab_w <- .gel_measure_widths_px(ab, cex_val)
-    as.integer(ceiling(ab_w + 16))
-  } else 0L
-  canvas_w <- gel_w + ab_col_w
+  # Antibody label sits just right of the western; measure its real width.
+  ab_col_w <- if (nchar(ab) > 0)
+    px(ceiling(.gel_measure_widths_px(ab, cex_val) + 16)) else 0L
+  canvas_w <- max(gel_w, left_pad + west_w + ab_col_w)
 
-  bg_col   <- if (!is.null(input$bg_color) && input$bg_color == "white")
-                "white" else NA
+  bg_col   <- if (identical(shiny::isolate(input$bg_color), "white")) "white" else NA
   tmp_west <- tempfile(fileext = ".png")
+  on.exit(unlink(tmp_west), add = TRUE)
 
   grDevices::png(tmp_west, width = canvas_w, height = new_h,
-                 units = "px", bg = bg_col, res = 96)
+                 units = "px", bg = bg_col, res = 96 * scale)
+  dev_west <- grDevices::dev.cur()
   graphics::par(mar = c(0, 0, 0, 0))
+  # xaxs/yaxs = "i": one user unit is exactly one output pixel.
   plot(1, type = "n", xlim = c(0, canvas_w), ylim = c(0, new_h),
-       xlab = "", ylab = "", axes = FALSE)
+       xaxs = "i", yaxs = "i", xlab = "", ylab = "", axes = FALSE)
 
   graphics::rasterImage(grDevices::as.raster(west_src),
                         left_pad, 0, left_pad + west_w, new_h)
@@ -1435,34 +1479,35 @@ gel_server <- function(id) {
     for (i in seq_len(nrow(w_marks))) {
       mw_val <- w_marks$mw[i]
       if (!is.na(mw_val) && mw_val > 0) {
-        # Scale click y (0=bottom in src_h space) to export y (0=bottom in new_h space)
+        # Click y (0 = bottom, in source pixels) -> export y
         y_pos   <- w_marks$y[i] / src_h * new_h
-        x_label <- left_pad - 10
+        x_label <- left_pad - px(10)
         graphics::text(x_label, y_pos, paste0(mw_val, " kDa"),
-                       pos = 2, cex = fsize / 12,
-                       font = if (isTRUE(shiny::isolate(input$bold))) 2 else 1)
-        graphics::segments(x_label + 5, y_pos, left_pad, y_pos, lwd = 1)
+                       pos = 2, cex = cex_val, font = font)
+        graphics::segments(x_label + px(5), y_pos, left_pad, y_pos, lwd = 1)
       }
     }
   }
 
-  if (nchar(ab) > 0) {
-    graphics::text(gel_w + 8, new_h / 2, ab, adj = c(0, 0.5),
-                   cex = fsize / 12,
-                   font = if (isTRUE(shiny::isolate(input$bold))) 2 else 1,
-                   col = "black", srt = 0)
-  }
-  grDevices::dev.off()
+  if (nchar(ab) > 0)
+    graphics::text(left_pad + west_w + px(8), new_h / 2, ab, adj = c(0, 0.5),
+                   cex = cex_val, font = font, col = "black", srt = 0)
+  grDevices::dev.off(dev_west)
 
   west_img <- magick::image_read(tmp_west)
-  if (ab_col_w > 0) {
-    pad     <- magick::image_blank(ab_col_w,
+  if (canvas_w > gel_w) {
+    pad     <- magick::image_blank(canvas_w - gel_w,
                 magick::image_info(gel_img)$height, color = bg)
     gel_img <- magick::image_append(c(gel_img, pad), stack = FALSE)
   }
   gap <- magick::image_blank(canvas_w, max(1L, gap_px), color = bg)
   out <- magick::image_append(c(gel_img, gap, west_img), stack = TRUE)
-  magick::image_write(out, path = gel_png_path, format = format)
+  if (identical(format, "tiff"))
+    magick::image_write(out, path = gel_png_path, format = "tiff",
+                        compression = "LZW",
+                        density = sprintf("%dx%d", round(96 * scale), round(96 * scale)))
+  else
+    magick::image_write(out, path = gel_png_path, format = format)
   gel_png_path
 }
 

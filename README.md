@@ -2,7 +2,8 @@
 
 Shiny app providing analysis tools for the Crichton Group:
 ÄKTA chromatography, BCA protein quantification, CPM thermostability (peak
-picker, QC, contour plotting), gel/Western annotation, and UCP1 proton
+picker, peak deconvolution, QC, contour plotting), gel/Western annotation, gel ladder
+calibration and MW estimation, UV-Vis absorbance, and UCP1 proton
 conductance.
 
 ## Quick start
@@ -16,10 +17,13 @@ can take a few minutes the first time and is silent thereafter.
 You should see lines like the following in the R console as the app starts:
 
 ```
-[helper] OK: .../inst/analytics/softmax_bca_improved.R (3 fns)
-[helper] OK: .../inst/analytics/tm_analysis_functions.R (3 fns)
-[helper] OK: .../inst/analytics/plot_akta_improved.R (1 fns)
+[helper] OK: .../inst/analytics/softmax_bca_improved.R
+[helper] OK: .../inst/analytics/tm_analysis_functions.R
+[helper] OK: .../inst/analytics/plot_akta_improved.R
 ```
+
+Tested on R 4.3.2. Base R only has `%||%` from 4.4, so `global.R` defines
+its own before anything uses it - keep that definition at the top.
 
 If any line says `FAILED` or `NOT FOUND`, follow the message — it names the
 exact file or package that's the problem.
@@ -28,29 +32,36 @@ exact file or package that's the problem.
 
 ```
 .
-├── app.R                  navbar + module wiring (~110 lines)
+├── app.R                  navbar + module wiring
 ├── global.R               packages, helper sourcing, module loading
 ├── R/
 │   ├── utils_theme.R      shared ggplot themes + UI primitives
+│   ├── utils_cpm.R        CPM load-window (temperature range) helpers
 │   ├── mod_home.R         landing page
-│   ├── mod_bca.R          BCA protein quantification     (migrated)
-│   ├── mod_cpm.R          CPM peak picker                (migrated)
-│   ├── mod_akta.R         ÄKTA chromatography            (skeleton)
-│   ├── mod_cpm_qc.R       CPM QC                         (skeleton)
-│   ├── mod_cpm_contour.R  CPM contour plotting           (skeleton)
-│   ├── mod_gel.R          gel & Western annotator        (skeleton)
-│   ├── mod_ucp1.R         UCP1 proton conductance        (skeleton)
-│   └── mod_export.R       cross-tool export bundle
-├── inst/analytics/        unchanged analytic helper functions
+│   ├── mod_akta.R         ÄKTA chromatography
+│   ├── mod_bca.R          BCA protein quantification
+│   ├── mod_cpm.R          CPM peak picker
+│   ├── mod_cpm_deconv.R   CPM peak deconvolution
+│   ├── mod_cpm_qc.R       CPM QC (simple + multi-sample)
+│   ├── mod_cpm_contour.R  CPM contour plotting
+│   ├── mod_gel.R          gel & Western annotator
+│   ├── mod_gel_analysis.R gel MW estimation + densitometry
+│   ├── mod_ucp1.R         UCP1 proton conductance
+│   └── mod_uvvis.R        UV-Vis absorbance
+├── inst/analytics/        analytic helper functions (from the original scripts)
 │   ├── softmax_bca_improved.R
 │   ├── tm_analysis_functions.R
 │   └── plot_akta_improved.R
+├── inst/examples/         example data each tool loads on start-up
 ├── www/
-│   ├── custom.css         611 lines of CSS, now a static asset
+│   ├── custom.css         app stylesheet
 │   └── custom.js          drag-and-drop visual feedback
-├── MIGRATION_GUIDE.md     how to migrate the remaining skeletons
+├── MIGRATION_GUIDE.md     history of the split from the single-file app
 └── README.md              this file
 ```
+
+All tools are migrated to modules. Each tool exports its own results; the
+cross-tool "Export Report" zip described in MIGRATION_GUIDE.md was removed.
 
 ## Adding a tool
 

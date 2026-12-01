@@ -47,7 +47,8 @@ cpm_contour_ui <- function(id) {
               shiny::fileInput(ns("dfdt_file"), NULL, accept = c(".csv"),
                                buttonLabel = "Browse\u2026",
                                placeholder = "No dF/dT file selected"),
-              shiny::uiOutput(ns("dfdt_status"))
+              shiny::uiOutput(ns("dfdt_status")),
+              cpm_window_ui(ns)
             ),
             lab_card(
               step_title(2, "Upload Tm Data"),
@@ -109,14 +110,14 @@ cpm_contour_ui <- function(id) {
               shiny::tags$div(style = "color:var(--muted);font-size:0.75rem;margin-top:-0.5rem;margin-bottom:0.5rem;",
                 "Leave blank to auto-label based on the data's unit (\u00b5M or M)."),
               shiny::br(),
-              shiny::tags$button("\u2705  Temperature Range", class = "adv-toggle",
+              shiny::tags$button("\u2705  Plot Y-Axis Range", class = "adv-toggle",
                 onclick = sprintf("$('#%s').slideToggle(200)", ns("yrange_panel"))),
               shiny::div(id = ns("yrange_panel"), style = "display:none;",
                 shiny::div(class = "settings-group",
                   shiny::div(class = "settings-group-title",
                              "Tm Plot Y-Axis Range (\u00b0C)"),
                   shiny::div(style = "font-size:0.75rem;color:var(--muted);margin-bottom:0.5rem;",
-                    "Full data range shown by default. Adjust to zoom in on a specific region."),
+                    "Display zoom only - follows the load range in step 1 by default. To stop edge artefacts affecting the normalisation, use the load range instead."),
                   shiny::fluidRow(
                     shiny::column(6, shiny::numericInput(ns("ymin"), "Min",
                                                          value = 25.5, step = 1, width = "100%")),
@@ -409,9 +410,13 @@ cpm_contour_server <- function(id) {
     # Compute the standard's normalized mean matrix the same way as the
     # main data: average replicates, normalise each column to [0,1].
     # Triggered whenever standard_raw changes (which is just on upload).
-    shiny::observeEvent(state$standard_raw, {
+    # observe() rather than observeEvent(state$standard_raw): it must also
+    # re-normalise when the load window changes, so the standard panel always
+    # covers the same span as the main heatmap beside it.
+    shiny::observe({
       r <- state$standard_raw
       shiny::req(r)
+      r <- cpm_crop_dfdt(r, cpm_window_resolve(r$temperatures, win_req()))
       tryCatch({
         unique_samples <- unique(r$sample_names)
         n_temps        <- length(r$temperatures)
@@ -448,7 +453,40 @@ cpm_contour_server <- function(id) {
         shiny::showNotification(paste("Error processing standard:", e$message),
                                 type = "error", duration = 5)
       })
-    }, ignoreInit = TRUE, ignoreNULL = TRUE)
+    })
+
+    # =====================================================================
+    # Load window (R/utils_cpm.R)
+    # =====================================================================
+    # state$dfdt_raw keeps the full file. The window is applied inside
+    # .run_analysis() BEFORE the per-sample 0-1 normalisation - that is the
+    # whole point: normalising first lets one edge artefact become the "1"
+    # and squash every real peak, which no amount of y-axis zoom can undo.
+    win_req <- cpm_window_input(input)
+
+    win_res <- shiny::reactive({
+      shiny::req(state$dfdt_raw)
+      cpm_window_resolve(state$dfdt_raw$temperatures, win_req())
+    })
+
+    output$win_status <- shiny::renderUI(cpm_window_status_ui(win_res()))
+
+    # On a window change: re-run if results exist, and move the plot y-axis
+    # to the window so the heatmap isn't framed by empty bands of nothing.
+    # Watches the user's inputs, not win_res(), so an upload doesn't fire it.
+    shiny::observeEvent(win_req(), {
+      r <- tryCatch(win_res(), error = function(e) NULL)
+      if (!is.null(r)) {
+        if (identical(r$state, "ok")) {
+          shiny::updateNumericInput(session, "ymin", value = r$lo)
+          shiny::updateNumericInput(session, "ymax", value = r$hi)
+        } else if (identical(r$state, "off")) {
+          shiny::updateNumericInput(session, "ymin", value = r$data_lo)
+          shiny::updateNumericInput(session, "ymax", value = r$data_hi)
+        }
+      }
+      if (!is.null(state$dfdt_processed)) .run_analysis()
+    }, ignoreInit = TRUE)
 
     # =====================================================================
     # Pairing UI - one selectInput per Tm row
@@ -491,9 +529,11 @@ cpm_contour_server <- function(id) {
     .run_analysis <- function() {
       if (is.null(state$dfdt_raw)) return(invisible())
       tryCatch({
-        temperatures <- state$dfdt_raw$temperatures
-        sample_names <- state$dfdt_raw$sample_names
-        dfdt_values  <- state$dfdt_raw$values
+        # Crop to the load window first - see the note above win_req.
+        dv <- cpm_crop_dfdt(state$dfdt_raw, win_res())
+        temperatures <- dv$temperatures
+        sample_names <- dv$sample_names
+        dfdt_values  <- dv$values
 
         unique_samples <- unique(sample_names)
         state$sample_names <- unique_samples
@@ -615,6 +655,7 @@ cpm_contour_server <- function(id) {
       current_dfdt_file(NULL); current_tm_file(NULL)
       current_standard_file(NULL)
       .clear_state()
+      for (id in c("win_on", "win_lo", "win_hi", "ymin", "ymax")) shinyjs::reset(id)
       # Reload examples so preview is never empty after Clear.
       tryCatch(.load_example_files(), error = function(e) NULL)
       shiny::showNotification("\u2713 All data cleared",

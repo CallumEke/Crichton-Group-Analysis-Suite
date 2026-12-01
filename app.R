@@ -59,6 +59,11 @@ ui <- bslib::page_navbar(
                    value = "CPM",
                    cpm_ui("cpm")),
 
+  bslib::nav_panel("CPM Deconvolution",
+                   icon  = shiny::icon("layer-group"),
+                   value = "CPMDECONV",
+                   cpm_deconv_ui("cpm_deconv")),
+
   bslib::nav_panel("CPM Contour",
                    icon  = shiny::icon("border-all"),
                    value = "CPMCONTOUR",
@@ -73,6 +78,11 @@ ui <- bslib::page_navbar(
                    icon  = shiny::icon("image"),
                    value = "GEL",
                    gel_ui("gel")),
+
+  bslib::nav_panel("Gel: Analysis",
+                   icon  = shiny::icon("ruler-horizontal"),
+                   value = "GELANALYSIS",
+                   gel_analysis_ui("gel_analysis")),
 
   bslib::nav_panel("Proton Conductance",
                    icon  = shiny::icon("vial"),
@@ -128,10 +138,13 @@ server <- function(input, output, session) {
       AKTA       = "akta-clear",
       BCA        = "bca-clear",
       CPM        = "cpm-clear",
+      CPMDECONV  = "cpm_deconv-clear",
       CPMCONTOUR = "cpm_contour-clear",
       CPMQC      = "cpm_qc-clear",
       GEL        = "gel-clear",
+      GELANALYSIS = "gel_analysis-clear",
       UCP1       = "ucp1-clear",
+      UVVIS      = "uvvis-clear",
       NULL
     )
     if (!is.null(target)) {
@@ -145,8 +158,10 @@ server <- function(input, output, session) {
   # favour of per-tool exports, so we don't capture those reactives here.
   bca_server("bca")
   cpm_server("cpm")
+  cpm_deconv_server("cpm_deconv")
   akta_server("akta")
   gel_server("gel")
+  gel_analysis_server("gel_analysis")
   cpm_qc_server("cpm_qc")
   cpm_contour_server("cpm_contour")
   ucp1_server("ucp1")

@@ -73,6 +73,16 @@ home_ui <- function(id) {
         "Plot DS-11 / NanoDrop UV-Vis spectra. Single-sample view shows A280, E1%, calculated concentration, and 260/280 ratio in a side panel.",
         "wave-square", c(".csv", "DS-11", "A280"),
         accent = "#0EA5E9"))
+    ),
+    shiny::fluidRow(
+      shiny::column(3, tool_card("GELANALYSIS", "Gel Analysis",
+        "Calibrate a ladder and estimate the molecular weight of sample bands, with prediction intervals and a leave-one-out cross-check.",
+        "ruler-horizontal", c(".tif", "Ladder Fit", "MW"),
+        accent = "#00C2FF")),
+      shiny::column(3, tool_card("CPMDECONV", "CPM Peak Deconvolution",
+        "Resolve split or shouldered dF/dT peaks into separate populations, with a Tm and population share for each.",
+        "layer-group", c(".csv", "RotorGene Q", "Populations"),
+        accent = "#E69F00"))
     )
   )
 }

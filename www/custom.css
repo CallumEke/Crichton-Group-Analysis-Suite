@@ -355,9 +355,16 @@
 
   /* ---- Mode pills (radio) ---- */
   .mode-pills .form-check { display: inline-block; margin: 0; padding: 0; }
-  .mode-pills { display: flex; gap: 0.4rem; flex-wrap: wrap; }
-  .mode-pills input[type=radio] { display: none; }
-  .mode-pills label {
+  .mode-pills .shiny-options-group { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+  /* The radio group's own label is empty (label = NULL). Shiny hides it with
+     .shiny-label-null, but the pill rule below used to override that and
+     draw it as an empty pill. */
+  .mode-pills label.control-label { display: none !important; }
+  .mode-pills input[type=radio] {
+    position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none;
+  }
+  .mode-pills .shiny-options-group > label,
+  .mode-pills .form-check-label {
     display: inline-block;
     padding: 0.3rem 0.75rem;
     border: 1px solid var(--border-light);
@@ -369,12 +376,19 @@
     transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
     white-space: nowrap;
   }
-  .mode-pills label:hover { border-color: var(--accent); color: var(--txt); }
+  .mode-pills .shiny-options-group > label:hover { border-color: var(--accent); color: var(--txt); }
+  /* Selected state. Bootstrap 5 Shiny nests the radio INSIDE its label, so
+     the old "input:checked + label" sibling rule never matched and the
+     selected option looked identical to the others. */
+  .mode-pills .shiny-options-group > label:has(input[type=radio]:checked),
   .mode-pills input[type=radio]:checked + label {
     border-color: var(--accent);
     background: rgba(0,194,255,0.1);
     color: var(--accent);
     font-weight: 500;
+  }
+  .mode-pills .shiny-options-group > label:has(input[type=radio]:focus-visible) {
+    outline: 2px solid var(--accent); outline-offset: 2px;
   }
 
   /* ---- Info box ---- */

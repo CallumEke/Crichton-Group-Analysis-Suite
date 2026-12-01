@@ -294,16 +294,19 @@ bca_server <- function(id) {
       std       <- bca_results()$curve
       stds_data <- std$standards
       x_pred    <- seq(min(stds_data$conc), max(stds_data$conc), length.out = 100)
-      y_pred    <- stats::predict(std$model, newdata = data.frame(conc = x_pred))
-      pred_df   <- data.frame(conc = x_pred, mean_signal = y_pred)
+      # Real 95% confidence band for the fitted line (was a fixed +/-2% of
+      # the signal range, which looked like a CI but wasn't one).
+      ci        <- suppressWarnings(stats::predict(
+                     std$model, newdata = data.frame(conc = x_pred),
+                     interval = "confidence", level = 0.95))
+      pred_df   <- data.frame(conc = x_pred, mean_signal = ci[, "fit"],
+                              lwr = ci[, "lwr"], upr = ci[, "upr"])
 
       ggplot2::ggplot(stds_data, ggplot2::aes(x = conc, y = mean_signal)) +
         ggplot2::geom_ribbon(
           data = pred_df,
-          ggplot2::aes(
-            ymin = mean_signal - 0.02 * diff(range(stds_data$mean_signal, na.rm = TRUE)),
-            ymax = mean_signal + 0.02 * diff(range(stds_data$mean_signal, na.rm = TRUE))),
-          fill = CG_PALETTE$accent, alpha = 0.10) +
+          ggplot2::aes(ymin = lwr, ymax = upr),
+          fill = CG_PALETTE$accent, alpha = 0.10, na.rm = TRUE) +
         ggplot2::geom_line(data = pred_df, colour = CG_PALETTE$accent, linewidth = 1.2) +
         ggplot2::geom_errorbar(
           ggplot2::aes(ymin = mean_signal - sd_signal,
@@ -315,6 +318,7 @@ bca_server <- function(id) {
                           label = sprintf("R^2 = %.4f", std$r2),
                           colour = CG_PALETTE$muted, size = 4, family = "mono") +
         ggplot2::labs(title = "BCA Standard Curve",
+                      subtitle = "Shaded: 95% confidence band of the linear fit",
                       x = "BSA Concentration (mg/mL)",
                       y = "Mean Absorbance") +
         theme_cg_dark()
@@ -324,9 +328,10 @@ bca_server <- function(id) {
     output$result_badges <- shiny::renderUI({
       shiny::req(bca_results())
       r <- bca_results()
+      fmt <- .bca_fmt(input$digits)
       shiny::fluidRow(
-        shiny::column(4, result_badge("Concentration", sprintf("%.2f mg/mL", r$conc))),
-        shiny::column(4, result_badge("Total Yield",   sprintf("%.2f mg",    r$yield), tone = "green")),
+        shiny::column(4, result_badge("Concentration", paste(sprintf(fmt, r$conc), "mg/mL"))),
+        shiny::column(4, result_badge("Total Yield",   paste(sprintf(fmt, r$yield), "mg"), tone = "green")),
         shiny::column(4, result_badge("R\u00b2",       sprintf("%.4f",       r$curve$r2), tone = "orange"))
       )
     })
@@ -357,12 +362,13 @@ bca_server <- function(id) {
         r     <- bca_results()
         title <- if (nchar(trimws(input$title)) > 0) trimws(input$title)
                  else "BCA Assay Protein Yield Summary"
+        fmt <- .bca_fmt(input$digits)
         p <- .bca_results_table_plot(
           title  = title,
           params = c("Concentration (mg/mL)", "Sample volume (mL)",
                      "Total yield (mg)",      "R\u00b2 (standard curve)"),
-          vals   = c(sprintf("%.2f", r$conc), sprintf("%.2f", r$vol),
-                     sprintf("%.2f", r$yield), sprintf("%.4f", r$curve$r2))
+          vals   = c(sprintf(fmt, r$conc), sprintf(fmt, r$vol),
+                     sprintf(fmt, r$yield), sprintf("%.4f", r$curve$r2))
         )
         ggplot2::ggsave(file, p, width = 5.5, height = 3.0, dpi = 300, bg = "white")
       }
@@ -440,6 +446,15 @@ bca_server <- function(id) {
 
 # Make available to the export-zip code path in app.R
 bca_results_table_plot <- .bca_results_table_plot
+
+# sprintf format for the "Decimal places" input (1-4, default 2). The input
+# used to be passed to calculate_protein_yield(), which ignores it, so it
+# had no effect anywhere.
+.bca_fmt <- function(digits) {
+  d <- suppressWarnings(as.integer(digits))
+  if (!length(d) || is.na(d)) d <- 2L
+  paste0("%.", max(0L, min(6L, d)), "f")
+}
 
 # ---- Example data loader ---------------------------------------------------
 # Returns a data.frame matching what shiny::fileInput would have produced

@@ -60,7 +60,8 @@ plot_akta_improved <- function(
     theme = "publication",
     colors = NULL,
     line_width = 1.2,
-    dpi = 300
+    dpi = 300,
+    display = TRUE
 ) {
   
   ## ========================================================================
@@ -164,8 +165,11 @@ plot_akta_improved <- function(
       result$conductance <- extract_col_pair(vc, vc + 1)
     }
 
-    # % Buffer B / % Cond (label "% Cond")
-    pctb_cols <- find_col("% Cond")
+    # % Buffer B: prefer the "Conc B" trace (the %B the system delivered);
+    # fall back to "% Cond" (conductance as % of the buffer-B range), which
+    # only tracks %B approximately.
+    pctb_cols <- find_col("Conc B")
+    if (length(pctb_cols) < 1) pctb_cols <- find_col("% Cond")
     if (length(pctb_cols) >= 1) {
       vc <- pctb_cols[1]
       result$percent_b <- extract_col_pair(vc, vc + 1)
@@ -623,13 +627,36 @@ plot_akta_improved <- function(
                        linetype = "dashed",
                        inherit.aes = FALSE)
   }
-  
+
+  # UV 260 nm is in mAU like the main trace, so it goes on the same axis
+  # unscaled. (It was read in but never drawn, so the checkbox did nothing.)
+  if (show_uv260 && !is.null(primary_data$uv260) && nrow(primary_data$uv260) > 0) {
+    cat("   Adding UV 260 nm trace...\n")
+    p <- p + geom_line(data = primary_data$uv260,
+                       aes(x = volume, y = value),
+                       color = "#7B3294",
+                       size = line_width * 0.8,
+                       linetype = "dotdash",
+                       inherit.aes = FALSE)
+  }
+
+  # Record any requested trace the first file doesn't contain, so the app
+  # can say so rather than silently drawing nothing.
+  missing_traces <- c(
+    if (show_conductance && is.null(primary_data$conductance)) "conductance",
+    if (show_uv260       && is.null(primary_data$uv260))       "UV 260 nm",
+    if (show_percent_b   && is.null(primary_data$percent_b))   "% Buffer B")
+  attr(p, "missing_traces") <- missing_traces
+
   ## ========================================================================
   ##                        DISPLAY PLOT
   ## ========================================================================
   
-  print(p)
-  
+  # Set display = FALSE when calling from Shiny: print() there opens a stray
+  # graphics device that is never closed, which then captures drawing meant
+  # for other tools' export devices.
+  if (isTRUE(display)) print(p)
+
   ## ========================================================================
   ##                        SAVE PLOT
   ## ========================================================================

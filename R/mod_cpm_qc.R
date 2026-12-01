@@ -82,7 +82,8 @@ cpm_qc_ui <- function(id) {
                 shiny::fileInput(ns("file"), NULL, accept = ".csv",
                                  buttonLabel = "Browse\u2026",
                                  placeholder = "RotorGene Q CSV export"),
-                shiny::uiOutput(ns("file_status"))
+                shiny::uiOutput(ns("file_status")),
+                cpm_window_ui(ns)
               ),
               lab_card(
                 step_title(2, "Select Samples"),
@@ -178,7 +179,8 @@ cpm_qc_ui <- function(id) {
                 shiny::fileInput(ns("mqc_file"), NULL, accept = ".csv",
                                  buttonLabel = "Browse\u2026",
                                  placeholder = "RotorGene Q CSV export"),
-                shiny::uiOutput(ns("mqc_file_status"))
+                shiny::uiOutput(ns("mqc_file_status")),
+                cpm_window_ui(ns, prefix = "mqc_")
               ),
               lab_card(
                 step_title(2, "Select Samples"),
@@ -284,6 +286,8 @@ cpm_qc_server <- function(id) {
     shiny::observeEvent(input$clear, {
       current_file_simple(NULL); current_file_multi(NULL)
       .clear_simple_state(); .clear_multi_state()
+      for (id in c("win_on", "win_lo", "win_hi",
+                   "mqc_win_on", "mqc_win_lo", "mqc_win_hi")) shinyjs::reset(id)
       tryCatch(.load_example_simple(), error = function(e) NULL)
       tryCatch(.load_example_multi(),  error = function(e) NULL)
       shiny::showNotification("CPM QC data cleared", type = "message", duration = 2)
@@ -324,6 +328,26 @@ cpm_qc_server <- function(id) {
       }
     })
 
+    # ---- Load window (simple) --------------------------------------------
+    # qc_data() is the full file; qc_view() is cropped to the user's window
+    # (R/utils_cpm.R). Sample pickers read qc_data() so they never reset
+    # when the window changes; everything temperature-dependent reads the
+    # view - in particular the which.max() auto-Tm, which an edge artefact
+    # would otherwise hijack.
+    win_req_s <- cpm_window_input(input)
+    win_res_s <- shiny::reactive({
+      d <- qc_data()
+      shiny::req(d, is.null(d$error))
+      cpm_window_resolve(d$temperature, win_req_s())
+    })
+    qc_view <- shiny::reactive({
+      d <- qc_data()
+      shiny::req(d)
+      if (!is.null(d$error)) return(d)
+      cpm_crop_rotorgene(d, win_res_s())
+    })
+    output$win_status <- shiny::renderUI(cpm_window_status_ui(win_res_s()))
+
     sample_choices <- shiny::reactive({
       shiny::req(qc_data())
       d <- qc_data()
@@ -347,8 +371,8 @@ cpm_qc_server <- function(id) {
 
     # Auto-detect Tm from dF/dT max - updates the numeric inputs.
     output$tm_auto_status <- shiny::renderUI({
-      shiny::req(qc_data(), input$sample_a, input$sample_b)
-      d <- qc_data()
+      shiny::req(qc_view(), input$sample_a, input$sample_b)
+      d <- qc_view()
       get_auto_tm <- function(sid) {
         idx <- which(d$sample_ids == sid)
         if (!length(idx)) return(NA)
@@ -373,8 +397,14 @@ cpm_qc_server <- function(id) {
     # Extracted into a helper so we can fire it from:
     #   - user clicks "Generate QC Plots" (input$run)
     #   - auto-run after a successful parse, once sample_a/sample_b are bound
-    .run_simple <- function() {
-      d <- qc_data()
+    # force_auto = TRUE ignores the Tm boxes and recomputes Tm from the data.
+    # Used when the load window changes: the boxes are refreshed by
+    # tm_auto_status, an output that flushes after observers, so a rerun
+    # reading them directly would pick up the old pre-window Tm.
+    .run_simple <- function(force_auto = FALSE)
+      .qc_safely(.run_simple_impl(force_auto))
+    .run_simple_impl <- function(force_auto = FALSE) {
+      d <- qc_view()
       if (is.null(d) || !is.null(d$error)) return(invisible())
       sa <- input$sample_a; sb <- input$sample_b
       if (is.null(sa) || is.null(sb)) return(invisible())
@@ -402,6 +432,8 @@ cpm_qc_server <- function(id) {
                else d$sample_names[idx_a]
       lbl_b <- if (nchar(trimws(input$label_b %||% "")) > 0) trimws(input$label_b)
                else d$sample_names[idx_b]
+      labs  <- .qc_dedupe_labels(c(lbl_a, lbl_b), notify = TRUE)
+      lbl_a <- labs[1]; lbl_b <- labs[2]
       col_a <- if (!is.null(input$col_a) && nchar(input$col_a) > 0) input$col_a
                else "#E41A1C"
       col_b <- if (!is.null(input$col_b) && nchar(input$col_b) > 0) input$col_b
@@ -410,10 +442,10 @@ cpm_qc_server <- function(id) {
       title <- trimws(input$title %||% "")
 
       auto_tm <- function(idx) round(d$temperature[which.max(d$data[, idx])], 2)
-      tm_a <- if (!is.null(input$tm_a) && !is.na(input$tm_a) && input$tm_a > 0)
-                input$tm_a else auto_tm(idx_a)
-      tm_b <- if (!is.null(input$tm_b) && !is.na(input$tm_b) && input$tm_b > 0)
-                input$tm_b else auto_tm(idx_b)
+      tm_a <- if (!force_auto && !is.null(input$tm_a) && !is.na(input$tm_a) &&
+                  input$tm_a > 0) input$tm_a else auto_tm(idx_a)
+      tm_b <- if (!force_auto && !is.null(input$tm_b) && !is.na(input$tm_b) &&
+                  input$tm_b > 0) input$tm_b else auto_tm(idx_b)
 
       raw_df  <- rbind(
         stats::na.omit(data.frame(Temperature = d$raw_temperature,
@@ -458,11 +490,12 @@ cpm_qc_server <- function(id) {
       )
       bar_width <- 0.4
       x_hi      <- if (show_dtm) 3.4 else 2.6
+      ax        <- .qc_tm_axis(c(tm_a, tm_b))
 
       p_tm <- ggplot2::ggplot(tm_df) +
         ggplot2::geom_rect(ggplot2::aes(xmin = x_num - bar_width/2,
                                         xmax = x_num + bar_width/2,
-                                        ymin = 25, ymax = Tm, fill = label),
+                                        ymin = ax$lo, ymax = Tm, fill = label),
                            colour = "black", linewidth = 0.6, show.legend = FALSE) +
         ggplot2::geom_point(ggplot2::aes(x = x_num, y = Tm),
                             size = 2.5, colour = "black", shape = 16) +
@@ -470,8 +503,8 @@ cpm_qc_server <- function(id) {
         ggplot2::scale_x_continuous(breaks = c(1, 2),
                                     labels = c(lbl_a, lbl_b),
                                     limits = c(0.4, x_hi), expand = c(0, 0)) +
-        ggplot2::scale_y_continuous(limits = c(25, 75),
-                                    breaks = seq(25, 75, 10),
+        ggplot2::scale_y_continuous(limits = c(ax$lo, ax$hi),
+                                    breaks = ax$breaks,
                                     expand = ggplot2::expansion(mult = c(0, 0.02))) +
         ggplot2::labs(title = if (nchar(title) > 0) paste(title, "Tm") else NULL,
                       x = NULL, y = "T\u2098 (\u00b0C)") +
@@ -508,6 +541,7 @@ cpm_qc_server <- function(id) {
                             size = 3.5, fontface = "bold", colour = "black")
       }
 
+      cpm_warn_edge_tm(c(tm_a, tm_b), c(lbl_a, lbl_b), d)
       qc_results(list(p_raw  = p_raw,  p_dfdt = p_dfdt,  p_tm = p_tm,
                       tm_a   = tm_a,   tm_b   = tm_b,
                       lbl_a  = lbl_a,  lbl_b  = lbl_b,   title = title))
@@ -515,6 +549,12 @@ cpm_qc_server <- function(id) {
 
     # Trigger 1: user clicked "Generate QC Plots"
     shiny::observeEvent(input$run, .run_simple())
+
+    # Re-run when the user changes the window, once results exist. Watches
+    # the inputs (not win_res_s, which also changes on every upload).
+    shiny::observeEvent(win_req_s(), {
+      if (!is.null(qc_results())) .run_simple(force_auto = TRUE)
+    }, ignoreInit = TRUE)
 
     # Trigger 2: auto-run when both data and sample selections are ready.
     # The sample dropdowns are rendered AFTER qc_data() is set (via the
@@ -626,6 +666,21 @@ cpm_qc_server <- function(id) {
       }
     })
 
+    # ---- Load window (multi) ---------------------------------------------
+    win_req_m <- cpm_window_input(input, prefix = "mqc_")
+    win_res_m <- shiny::reactive({
+      d <- mqc_data()
+      shiny::req(d, is.null(d$error))
+      cpm_window_resolve(d$temperature, win_req_m())
+    })
+    mqc_view <- shiny::reactive({
+      d <- mqc_data()
+      shiny::req(d)
+      if (!is.null(d$error)) return(d)
+      cpm_crop_rotorgene(d, win_res_m())
+    })
+    output$mqc_win_status <- shiny::renderUI(cpm_window_status_ui(win_res_m()))
+
     mqc_sample_choices <- shiny::reactive({
       shiny::req(mqc_data())
       d <- mqc_data()
@@ -696,13 +751,20 @@ cpm_qc_server <- function(id) {
         if (nchar(ov) > 0) ov
         else if (!is.na(idx)) d$sample_names[idx] else sids[i]
       })
-      choice_vec <- stats::setNames(sids, labels)
+      choice_vec <- stats::setNames(sids, .qc_dedupe_labels(labels))
+      # This re-renders on every keystroke in a label box (so the menu shows
+      # the new names). Keep the user's current choice - defaulting to the
+      # first sample here used to reset the reference whenever a label was
+      # typed.
+      cur <- shiny::isolate(input$mqc_reference)
       shiny::selectInput(ns("mqc_reference"), NULL,
-                         choices = choice_vec, selected = sids[1],
+                         choices = choice_vec,
+                         selected = if (!is.null(cur) && cur %in% sids) cur else sids[1],
                          width = "100%")
     })
-    .run_multi <- function() {
-      d <- mqc_data()
+    .run_multi <- function() .qc_safely(.run_multi_impl())
+    .run_multi_impl <- function() {
+      d <- mqc_view()
       if (is.null(d) || !is.null(d$error)) return(invisible())
       sids <- input$samples
       if (is.null(sids) || length(sids) == 0) return(invisible())
@@ -720,6 +782,9 @@ cpm_qc_server <- function(id) {
         idx <- which(d$sample_ids == sids[i])[1]
         if (nchar(ov) > 0) ov else d$sample_names[idx]
       })
+      # Replicate wells often share a name. Duplicate labels used to crash
+      # the session ("factor level [2] is duplicated").
+      labels <- .qc_dedupe_labels(labels, notify = TRUE)
 
       idxs <- sapply(sids, function(s) which(d$sample_ids == s)[1])
       if (any(is.na(idxs))) {
@@ -760,18 +825,19 @@ cpm_qc_server <- function(id) {
       tm_df <- data.frame(Sample = factor(labels, levels = labels),
                           Tm = tms, x_num = seq_len(n),
                           stringsAsFactors = FALSE)
+      ax <- .qc_tm_axis(tms)
 
       p_tm <- ggplot2::ggplot(tm_df) +
         ggplot2::geom_rect(ggplot2::aes(xmin = x_num - bar_width/2,
                                         xmax = x_num + bar_width/2,
-                                        ymin = 25, ymax = Tm, fill = Sample),
+                                        ymin = ax$lo, ymax = Tm, fill = Sample),
                            colour = "black", linewidth = 0.5, show.legend = FALSE) +
         ggplot2::geom_point(ggplot2::aes(x = x_num, y = Tm),
                             size = 2, colour = "black", shape = 16) +
         ggplot2::scale_fill_manual(values = pal) +
         ggplot2::scale_x_continuous(breaks = seq_len(n), labels = labels,
                                     limits = c(0.4, n + 0.6), expand = c(0, 0)) +
-        ggplot2::scale_y_continuous(limits = c(25, 75), breaks = seq(25, 75, 10),
+        ggplot2::scale_y_continuous(limits = c(ax$lo, ax$hi), breaks = ax$breaks,
                                     expand = ggplot2::expansion(mult = c(0, 0.02))) +
         ggplot2::labs(title = if (nchar(title) > 0) paste(title, "Tm") else NULL,
                       x = NULL, y = "T\u2098 (\u00b0C)") +
@@ -843,6 +909,7 @@ cpm_qc_server <- function(id) {
           angle = if (n > 4) 35 else 0,
           hjust = if (n > 4) 1 else 0.5))
 
+      cpm_warn_edge_tm(tms, labels, d)
       mqc_results(list(p_raw = p_raw, p_dfdt = p_dfdt, p_tm = p_tm,
                        p_dtm = p_dtm, tms = tms, dtms = dtms,
                        ref_label = ref_label, labels = labels,
@@ -851,6 +918,11 @@ cpm_qc_server <- function(id) {
 
     # Trigger 1: user clicked "Generate QC Plots" (multi)
     shiny::observeEvent(input$mqc_run, .run_multi())
+
+    # Re-run when the user changes the window, once results exist.
+    shiny::observeEvent(win_req_m(), {
+      if (!is.null(mqc_results())) .run_multi()
+    }, ignoreInit = TRUE)
 
     # Trigger 2: auto-run when both data and sample selections are ready.
     # Same flag pattern as simple mode - the multi-select dropdown is
@@ -1057,14 +1129,62 @@ cpm_qc_server <- function(id) {
   )
 }
 
-# Shared raw fluorescence plot builder
+# Run a plot-generation function without letting an error end the session.
+# These run inside observers, where an uncaught error disconnects the user;
+# show it as a notification instead. req()'s silent stop is passed over.
+.qc_safely <- function(expr) {
+  tryCatch(expr, error = function(e) {
+    if (!inherits(e, "shiny.silent.error"))
+      shiny::showNotification(paste("CPM QC error:", conditionMessage(e)),
+                              type = "error", duration = 10)
+    invisible(NULL)
+  })
+}
+
+# Make sample labels unique. Replicate wells commonly share a name, and a
+# duplicated label is a hard error in factor() and scrambles the colour map.
+# Repeats become "Name (2)", "Name (3)" ...
+.qc_dedupe_labels <- function(x, notify = FALSE) {
+  x <- as.character(x)
+  if (!anyDuplicated(x)) return(x)
+  dups <- unique(x[duplicated(x)])
+  for (v in dups) {
+    idx <- which(x == v)
+    x[idx[-1]] <- sprintf("%s (%d)", v, seq_along(idx)[-1])
+  }
+  if (isTRUE(notify))
+    shiny::showNotification(sprintf(paste(
+      "More than one sample is labelled %s - repeats are shown as \"(2)\",",
+      "\"(3)\"... Give them distinct labels if they are different conditions."),
+      paste0("\"", dups, "\"", collapse = ", ")), type = "warning", duration = 8)
+  make.unique(x, sep = " ")
+}
+
+# Tm bar-chart axis. Was fixed at 25-75 C, which silently dropped any bar
+# outside it (the multi example's Blank, Tm 87.5 C, simply vanished). Keeps
+# 25-75 as the minimum span and widens in 5 C steps to fit the data.
+.qc_tm_axis <- function(tms) {
+  tms <- tms[is.finite(tms)]
+  lo <- if (length(tms)) min(25, 5 * floor((min(tms) - 5) / 5)) else 25
+  hi <- if (length(tms)) max(75, 5 * ceiling((max(tms) + 5) / 5)) else 75
+  list(lo = lo, hi = hi, breaks = seq(lo, hi, by = 10))
+}
+
+# Shared raw fluorescence plot builder. Axis limits default to the usual
+# 25-90 C / 0-100 a.u. frame but widen to fit the data - ggplot drops
+# anything outside fixed limits, so high-gain runs used to lose their tops.
 .qc_raw_plot <- function(raw_df, pal, lw, title) {
+  xr <- range(raw_df$Temperature, na.rm = TRUE)
+  yr <- range(raw_df$Value,       na.rm = TRUE)
+  xl <- c(min(25, floor(xr[1])),            max(90, ceiling(xr[2])))
+  yl <- c(min(0, 20 * floor(yr[1] / 20)),   max(100, 20 * ceiling(yr[2] / 20)))
   ggplot2::ggplot(raw_df, ggplot2::aes(x = Temperature, y = Value, colour = Sample)) +
     ggplot2::geom_line(linewidth = lw) +
     ggplot2::scale_colour_manual(values = pal) +
-    ggplot2::scale_x_continuous(limits = c(25, 90), breaks = seq(25, 90, 5),
+    ggplot2::scale_x_continuous(limits = xl,
+                                breaks = seq(5 * ceiling(xl[1] / 5), xl[2], 5),
                                 expand = c(0, 0)) +
-    ggplot2::scale_y_continuous(limits = c(0, 100), breaks = seq(0, 100, 20),
+    ggplot2::scale_y_continuous(limits = yl, breaks = seq(yl[1], yl[2], 20),
                                 expand = c(0, 0)) +
     ggplot2::labs(title = if (nchar(title) > 0) paste(title, "FU") else NULL,
                   x = "Temperature (\u00b0C)", y = "Fluorescence (a.u.)")
@@ -1072,12 +1192,15 @@ cpm_qc_server <- function(id) {
 
 # Shared dF/dT plot builder
 .qc_dfdt_plot <- function(dfdt_df, pal, lw, title) {
+  xr <- range(dfdt_df$Temperature, na.rm = TRUE)
+  xl <- c(min(25.5, xr[1]), max(89.5, xr[2]))
   ggplot2::ggplot(dfdt_df, ggplot2::aes(x = Temperature, y = Value, colour = Sample)) +
     ggplot2::geom_hline(yintercept = 0, colour = "grey60", linewidth = 0.4) +
     ggplot2::geom_line(linewidth = lw) +
     ggplot2::scale_colour_manual(values = pal) +
-    ggplot2::scale_x_continuous(limits = c(25.5, 89.5),
-                                breaks = seq(30, 85, 10), expand = c(0, 0)) +
+    ggplot2::scale_x_continuous(limits = xl,
+                                breaks = seq(10 * ceiling(xl[1] / 10), xl[2], 10),
+                                expand = c(0, 0)) +
     ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0.08, 0.12))) +
     ggplot2::labs(title = if (nchar(title) > 0) paste(title, "dF/dT") else NULL,
                   x = "Temperature (\u00b0C)", y = "dF/dT")

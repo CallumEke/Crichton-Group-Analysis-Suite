@@ -25,17 +25,27 @@ required <- c(
   # Base utilities
   "tools",
   # Export bundle + Excel + image handling
-  "zip", "openxlsx", "magick"
+  "zip", "openxlsx", "magick",
+  # Interactive tables (Gel: Analysis)
+  "DT"
 )
+
+# Null-default operator. Defined FIRST: it is used immediately below, and base
+# R only ships `%||%` from 4.4.0 - on R 4.3 and older, using it before this
+# line stopped the app from starting. Same definition as utils_theme.R.
+`%||%` <- function(a, b) if (is.null(a)) b else a
 
 # Set a CRAN mirror so install.packages() doesn't try to prompt interactively
 # (it can't, when run via the Run App button, and would fail silently).
-if (is.null(getOption("repos")) ||
-    !nzchar(getOption("repos")[["CRAN"]] %||% "") ||
-    identical(getOption("repos")[["CRAN"]], "@CRAN@")) {
-  options(repos = c(CRAN = "https://cran.r-project.org"))
-}
-`%||%` <- function(a, b) if (is.null(a) || !nzchar(a)) b else a
+local({
+  repos <- getOption("repos")
+  cran  <- if (!is.null(repos) && "CRAN" %in% names(repos)) repos[["CRAN"]] else ""
+  if (is.na(cran) || !nzchar(cran) || identical(cran, "@CRAN@")) {
+    repos <- if (is.null(repos)) character() else repos
+    repos[["CRAN"]] <- "https://cran.r-project.org"
+    options(repos = repos)
+  }
+})
 
 missing_pkgs <- required[!vapply(required, requireNamespace, logical(1),
                                  quietly = TRUE)]
@@ -84,6 +94,7 @@ app_dir <- tryCatch({
 
 # -- Shared utilities ---------------------------------------------------------
 source(file.path(app_dir, "R", "utils_theme.R"))
+source(file.path(app_dir, "R", "utils_cpm.R"))     # CPM load-window helpers
 
 # -- Analytic helpers ---------------------------------------------------------
 # Sourced into globalenv() so functions like read_softmax_bca() are visible
@@ -109,7 +120,8 @@ for (f in c("softmax_bca_improved.R",
 }
 
 # -- Modules ------------------------------------------------------------------
-for (m in c("mod_home", "mod_bca", "mod_cpm", "mod_akta", "mod_gel",
+for (m in c("mod_home", "mod_bca", "mod_cpm", "mod_cpm_deconv", "mod_akta", "mod_gel",
+            "mod_gel_analysis",
             "mod_cpm_qc", "mod_cpm_contour", "mod_ucp1", "mod_uvvis")) {
   source(file.path(app_dir, "R", paste0(m, ".R")))
 }

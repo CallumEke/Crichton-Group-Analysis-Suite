@@ -365,8 +365,25 @@ uvvis_server <- function(id) {
           shiny::tags$span(sprintf("%.3f mg/mL", cv$conc),
                            style = "font-weight:bold;color:var(--accent);"),
           shiny::tags$span("260/280:", style = "color:var(--muted);"),
-          shiny::tags$span(sprintf("%.3f", cv$ratio_260_280))
-        )
+          shiny::tags$span(sprintf("%.3f", cv$ratio_260_280)),
+          if (is.finite(cv$reported %||% NA)) shiny::tagList(
+            shiny::tags$span("File reports:", style = "color:var(--muted);"),
+            shiny::tags$span(sprintf("%.3f mg/mL", cv$reported)))
+        ),
+        # Cross-check: with the file's own E1% and pathlength the formula
+        # should reproduce the instrument's number. If it doesn't, the A280
+        # and pathlength conventions disagree and the calculated value is
+        # suspect.
+        if (isTRUE(cv$file_inputs) && is.finite(cv$reported %||% NA) &&
+            is.finite(cv$conc) && cv$reported > 0 &&
+            abs(cv$conc - cv$reported) / cv$reported > 0.02 &&
+            abs(cv$conc - cv$reported) > 0.005)   # ignore 3-d.p. rounding
+          shiny::div(style = "color:#FFB84D;font-size:0.78rem;margin-top:0.4rem;",
+            sprintf(paste("Calculated %.3f mg/mL differs from the instrument's",
+                          "%.3f by %.0f%% using the file's own E1%% and pathlength -",
+                          "check whether A280 is already normalised to 10 mm."),
+                    cv$conc, cv$reported,
+                    100 * abs(cv$conc - cv$reported) / cv$reported))
       )
     })
 
@@ -396,7 +413,12 @@ uvvis_server <- function(id) {
       list(sample_name = .display_for(m$sample_label),
            sample_number = m$sample_number,
            a280 = a280, e1 = e1, pathlength = pathlen,
-           conc = conc, ratio_260_280 = ratio)
+           conc = conc, ratio_260_280 = ratio,
+           reported = m$concentration_reported,
+           # TRUE when E1% and pathlength are the file's own values, so the
+           # calculation should reproduce the instrument's concentration.
+           file_inputs = isTRUE(all.equal(e1, m$e1)) &&
+                         isTRUE(all.equal(pathlen, m$pathlength)))
     })
 
     # ---- Reactive plot builder ----------------------------------------
