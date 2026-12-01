@@ -106,7 +106,7 @@ cpm_qc_ui <- function(id) {
               ),
               lab_card(
                 step_title(4, "Tm Values"),
-                info_box("Auto-detected as the maximum of the dF/dT peak. Override manually if needed."),
+                info_box("Auto-detected at the dF/dT peak, interpolated between temperature readings to 0.1 °C. Override manually if needed."),
                 shiny::fluidRow(
                   shiny::column(6, shiny::numericInput(ns("tm_a"), "Tm A (\u00b0C)",
                                                        value = NULL, step = 0.1)),
@@ -378,7 +378,7 @@ cpm_qc_server <- function(id) {
         if (!length(idx)) return(NA)
         dfdt  <- d$data[, idx[1]]
         if (!any(!is.na(dfdt))) return(NA)
-        round(d$temperature[which.max(dfdt)], 2)
+        round(cpm_peak_tm(d$temperature, dfdt), 1)
       }
       tm_a <- get_auto_tm(input$sample_a)
       tm_b <- get_auto_tm(input$sample_b)
@@ -441,7 +441,7 @@ cpm_qc_server <- function(id) {
       lw    <- input$linewidth %||% 1.5
       title <- trimws(input$title %||% "")
 
-      auto_tm <- function(idx) round(d$temperature[which.max(d$data[, idx])], 2)
+      auto_tm <- function(idx) round(cpm_peak_tm(d$temperature, d$data[, idx]), 1)
       tm_a <- if (!force_auto && !is.null(input$tm_a) && !is.na(input$tm_a) &&
                   input$tm_a > 0) input$tm_a else auto_tm(idx_a)
       tm_b <- if (!force_auto && !is.null(input$tm_b) && !is.na(input$tm_b) &&
@@ -580,9 +580,9 @@ cpm_qc_server <- function(id) {
       shiny::req(qc_results()); r <- qc_results()
       shiny::fluidRow(
         shiny::column(6, result_badge(paste0(r$lbl_a, " Tm"),
-                                      sprintf("%.2f \u00b0C", r$tm_a))),
+                                      sprintf("%.1f \u00b0C", r$tm_a))),
         shiny::column(6, result_badge(paste0(r$lbl_b, " Tm"),
-                                      sprintf("%.2f \u00b0C", r$tm_b), tone = "green"))
+                                      sprintf("%.1f \u00b0C", r$tm_b), tone = "green"))
       )
     })
 
@@ -815,7 +815,7 @@ cpm_qc_server <- function(id) {
       dfdt_df$Sample <- factor(dfdt_df$Sample, levels = labels)
 
       tms <- sapply(idxs, function(idx)
-        round(d$temperature[which.max(d$data[, idx])], 2))
+        round(cpm_peak_tm(d$temperature, d$data[, idx]), 1))
       names(tms) <- labels
 
       p_raw  <- .qc_raw_plot(raw_df, pal, lw, title)   + .qc_prism_theme()
@@ -962,7 +962,7 @@ cpm_qc_server <- function(id) {
                 cols[i])),
               r$labels[i]),
             shiny::div(class = "result-value", style = "font-size:1.1rem;",
-              sprintf("%.2f\u00b0C", r$tms[i]))))
+              sprintf("%.1f\u00b0C", r$tms[i]))))
       })
       do.call(shiny::fluidRow, badge_cols)
     })

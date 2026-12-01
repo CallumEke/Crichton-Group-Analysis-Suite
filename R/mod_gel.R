@@ -788,19 +788,17 @@ gel_server <- function(id) {
         fontsize       = input$fontsize,
         left_pad_use_fontsize_floor = TRUE
       )
-      bg_color <- if (input$bg_color == "white") "white"
-                  else if (device == "tiff") "transparent" else NA
+      bg_color <- if (identical(input$bg_color, "white")) "white" else "transparent"
 
-      if (device == "png") {
-        grDevices::png(file,
-          width = dims$total_width, height = dims$total_height,
-          units = "px", bg = bg_color, res = 96)
-      } else {
-        grDevices::tiff(file,
-          width = round(dims$total_width * k), height = round(dims$total_height * k),
-          units = "px", bg = bg_color, res = 96 * k,
-          compression = "lzw")
-      }
+      # Both formats are drawn with the PNG device; TIFF is converted
+      # afterwards. R's own tiff() device on Windows ignores a transparent
+      # background (it came out solid white), while PNG keeps it, and magick
+      # carries the transparency across into the TIFF.
+      target <- file
+      if (device == "tiff") file <- tempfile(fileext = ".png")
+      grDevices::png(file,
+        width = round(dims$total_width * k), height = round(dims$total_height * k),
+        units = "px", bg = bg_color, res = 96 * k)
       dev_out <- grDevices::dev.cur()
       on.exit(if (dev_out %in% grDevices::dev.list()) grDevices::dev.off(dev_out),
               add = TRUE)
@@ -817,7 +815,14 @@ gel_server <- function(id) {
         bg_color       = input$bg_color,
         left_pad_use_fontsize_floor = TRUE
       )
-      # (device closed by the on.exit above, by number)
+      grDevices::dev.off(dev_out)
+      if (device == "tiff") {
+        magick::image_write(magick::image_read(file), path = target,
+                            format = "tiff", compression = "LZW",
+                            density = sprintf("%dx%d", round(96 * k), round(96 * k)))
+        unlink(file)
+      }
+      invisible(target)
     }
 
     output$export <- shiny::downloadHandler(

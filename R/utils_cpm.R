@@ -168,9 +168,37 @@ cpm_crop_dfdt <- function(p, res) {
 }
 
 
+# -- Peak Tm ------------------------------------------------------------------
+
+#' Tm at the peak of a dF/dT trace, resolved between temperature readings.
+#'
+#' RotorGene melts are read in steps (1 C in the bundled examples), so taking
+#' the highest reading alone can only ever land ON a reading - every Tm came
+#' out ending in .0 or .5. Here a parabola is fitted through the highest
+#' reading and its two neighbours, and its vertex is the Tm. The vertex is
+#' kept between those neighbours. When the highest reading is the first or
+#' last one (no neighbour on one side) the reading itself is returned, so the
+#' edge-of-window check below still recognises it. Works for uneven steps.
+cpm_peak_tm <- function(temp, y) {
+  ok <- is.finite(temp) & is.finite(y)
+  temp <- temp[ok]; y <- y[ok]
+  if (!length(y)) return(NA_real_)
+  o <- order(temp); temp <- temp[o]; y <- y[o]
+  i <- which.max(y)
+  if (i == 1L || i == length(y)) return(temp[i])
+  t0 <- temp[i - 1]; t1 <- temp[i]; t2 <- temp[i + 1]
+  y0 <- y[i - 1];    y1 <- y[i];    y2 <- y[i + 1]
+  den <- (t0 - t1) * (t0 - t2) * (t1 - t2)
+  A <- (t2 * (y1 - y0) + t1 * (y0 - y2) + t0 * (y2 - y1)) / den
+  B <- (t2^2 * (y0 - y1) + t1^2 * (y2 - y0) + t0^2 * (y1 - y2)) / den
+  if (!is.finite(A) || A >= 0) return(t1)        # flat top: keep the reading
+  min(max(-B / (2 * A), t0), t2)
+}
+
+
 # -- Edge check ---------------------------------------------------------------
 
-#' Which of a set of which.max() Tm values sit on the first or last point of
+#' Which of a set of peak Tm values sit on the first or last point of
 #' a windowed trace? A maximum on the boundary is not a peak: either there is
 #' no melt transition inside the window, or the window edge cuts through the
 #' shoulder of an artefact. Returns all FALSE when no window is applied.

@@ -772,7 +772,7 @@ cpm_contour_server <- function(id) {
         sample     <- p$sample_names[i]
         n_reps     <- p$n[1, i]
         peak_idx   <- which.max(p$mean[, i])
-        peak_temp  <- p$temperatures[peak_idx]
+        peak_temp  <- cpm_peak_tm(p$temperatures, p$mean[, i])  # between readings
         peak_value <- p$mean[peak_idx, i]
         shiny::div(style = "background:#1E2D45;padding:10px;border-radius:6px;margin-bottom:10px;",
           shiny::div(style = "color:#00C2FF;font-weight:bold;margin-bottom:5px;",
@@ -780,7 +780,7 @@ cpm_contour_server <- function(id) {
           shiny::div(style = "color:#7A8FAD;font-size:0.85rem;",
                      sprintf("Replicates: %d", n_reps)),
           shiny::div(style = "color:#7A8FAD;font-size:0.85rem;",
-                     sprintf("Peak: %.2f\u00b0C (%.4f)",
+                     sprintf("Peak: %.1f\u00b0C (%.4f)",
                              peak_temp, peak_value)))
       })
       shiny::tagList(rows)
