@@ -26,8 +26,8 @@ required <- c(
   "tools",
   # Export bundle + Excel + image handling
   "zip", "openxlsx", "magick",
-  # Interactive tables (Gel: Analysis)
-  "DT"
+  # Interactive tables (Gel: Analysis), redesigned workspaces
+  "DT", "plotly", "reactable", "svglite"
 )
 
 # Null-default operator. Defined FIRST: it is used immediately below, and base
@@ -95,6 +95,7 @@ app_dir <- tryCatch({
 # -- Shared utilities ---------------------------------------------------------
 source(file.path(app_dir, "R", "utils_theme.R"))
 source(file.path(app_dir, "R", "utils_cpm.R"))     # CPM load-window helpers
+source(file.path(app_dir, "R", "shell.R"))         # redesigned shell: theme, layout, export dialog
 
 # -- Analytic helpers ---------------------------------------------------------
 # Sourced into globalenv() so functions like read_softmax_bca() are visible
@@ -120,7 +121,7 @@ for (f in c("softmax_bca_improved.R",
 }
 
 # -- Modules ------------------------------------------------------------------
-for (m in c("mod_home", "mod_bca", "mod_cpm", "mod_cpm_deconv", "mod_akta", "mod_gel",
+for (m in c("mod_home", "ws_akta", "mod_bca", "mod_cpm", "mod_cpm_deconv", "mod_gel",
             "mod_gel_analysis",
             "mod_cpm_qc", "mod_cpm_contour", "mod_ucp1", "mod_uvvis")) {
   source(file.path(app_dir, "R", paste0(m, ".R")))
