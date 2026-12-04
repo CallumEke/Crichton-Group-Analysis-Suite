@@ -3,11 +3,10 @@
    Generated from the old custom.css (Dec 2026 redesign, phase 1). Delete this
    file once every tool has been migrated. */
 
-@import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;
+@import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Sans:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap');
 
-.legacy-tool 600;700;800&family=DM+Sans:wght@300;400;500&family=JetBrains+Mono:wght@400;500&display=swap');
-
-  :root {
+/* The colours belong to these tools only, so they can't reach the new layout. */
+.legacy-tool {
     --bg-deep:      #080C14;
     --bg-card:      #0F1623;
     --bg-card2:     #111927;
@@ -23,6 +22,13 @@
     --font-head:    'Syne', sans-serif;
     --font-body:    'DM Sans', sans-serif;
     --font-mono:    'JetBrains Mono', monospace;
+    --bs-body-bg: var(--bg-deep); --bs-body-color: var(--txt); --bs-border-color: var(--border);
+    --bs-card-bg: var(--bg-card); --bs-heading-color: var(--txt);
+    background: var(--bg-deep);
+    color: var(--txt);
+    font-family: var(--font-body);
+    border-radius: 10px;
+    padding: 1rem;
   }
 
 .legacy-tool * { box-sizing: border-box; }
@@ -577,8 +583,8 @@
 
 .legacy-tool .progress-bar { background: var(--accent); border-radius: 99px; transition: width 0.3s ease; }
 
-.legacy-tool @media (min-width: 992px) {
-    .sticky-tool .workflow-col {
+@media (min-width: 992px) {
+    .legacy-tool .sticky-tool .workflow-col {
       max-height: calc(100vh - 80px);   /* viewport minus navbar height */
       overflow-y: auto;
       padding-right: 0.8rem;             /* space for the scrollbar */
@@ -587,25 +593,25 @@
     /* Custom scrollbar styling on the workflow column to match the dark
        theme. Without this you get a default light-grey scrollbar that
        looks out of place against the dark panels. */
-    .sticky-tool .workflow-col::-webkit-scrollbar { width: 8px; }
-    .sticky-tool .workflow-col::-webkit-scrollbar-track {
+    .legacy-tool .sticky-tool .workflow-col::-webkit-scrollbar { width: 8px; }
+    .legacy-tool .sticky-tool .workflow-col::-webkit-scrollbar-track {
       background: var(--bg-deep);
       border-radius: 4px;
     }
-    .sticky-tool .workflow-col::-webkit-scrollbar-thumb {
+    .legacy-tool .sticky-tool .workflow-col::-webkit-scrollbar-thumb {
       background: var(--border-light);
       border-radius: 4px;
     }
-    .sticky-tool .workflow-col::-webkit-scrollbar-thumb:hover {
+    .legacy-tool .sticky-tool .workflow-col::-webkit-scrollbar-thumb:hover {
       background: var(--accent);
     }
     /* Firefox uses different scrollbar properties */
-    .sticky-tool .workflow-col {
+    .legacy-tool .sticky-tool .workflow-col {
       scrollbar-width: thin;
       scrollbar-color: var(--border-light) var(--bg-deep);
     }
 
-    .sticky-tool .preview-col {
+    .legacy-tool .sticky-tool .preview-col {
       position: sticky;
       top: 16px;                          /* tight against the navbar */
       align-self: flex-start;             /* don't stretch to row height */

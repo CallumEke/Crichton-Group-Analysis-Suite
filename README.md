@@ -71,7 +71,7 @@ exact file or package that's the problem.
 
 They differ on purpose. QC takes the top of each peak, found the way the
 RotorGene software finds it. The titration contour uses the same peaks and
-averages the repeats. CPM Peak takes the centre of the peak's area. Peak
+averages the repeats, for a titration or a panel of proteins and conditions. CPM Peak takes the centre of the peak's area. Peak
 deconvolution fits the separate melts inside a peak.
 
 ### How gels are measured

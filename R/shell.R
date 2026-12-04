@@ -60,7 +60,7 @@ cg_asset <- function(file) {
 }
 
 # Tools not yet moved to the new layout keep their old look inside this box.
-legacy_panel <- function(...) shiny::div(class = "legacy-tool", ...)
+legacy_panel <- function(...) shiny::div(class = "legacy-tool", `data-bs-theme` = "dark", ...)
 
 # The workspace grid. `nav`, `props`: tag lists for the side panels.
 # `toolbar`: content for the bar above the plot. `plot`: the plot output.

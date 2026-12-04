@@ -33,7 +33,7 @@ home_ui <- function(id) {
         tool("CPMQC", "QC compare", "Routine apo / +GDP check: the same peaks and Tm as the RotorGene software", "new layout", "new"),
         tool("CPM", "Tm (CPM Peak)", "Centroid Tm for split or shouldered peaks", "classic"),
         tool("CPMDECONV", "Peak deconvolution", "How many melts a trace holds, the Tm of each and its share of the signal", "new layout", "new"),
-        tool("CPMCONTOUR", "Titration contour", "Heatmap and Tm against concentration, straight from the RotorGene files", "new layout", "new")),
+        tool("CPMCONTOUR", "Titration contour", "Heatmap and Tm against concentration, or across mutants and ligands", "new layout", "new")),
       card("flask", "Protein quantification", "Concentration and yield.",
         tool("QUANT:bca", "BCA assay", "SoftMax Pro plates: standard curve, concentration and yield per sample", "new layout", "new"),
         tool("QUANT:a280", "A280 (UV-Vis)", "DS-11 / NanoDrop spectra and A280 concentration", "new layout", "new")),
