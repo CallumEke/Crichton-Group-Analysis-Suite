@@ -15,11 +15,19 @@
 #  (UNICORN's retention), or the UV-weighted centroid (what the old ÄKTA tool
 #  used for its MW estimate); the table header says which.
 #
+#  View range: the server keeps the plot's ranges (`view`) and every redraw
+#  uses them, so zooming survives any other change. Ranges come from zooming
+#  on the plot (reported by a small JS hook) or from the Axes fields; a
+#  double-click returns to the whole run. Typed UV limits are kept for figures.
+#
 ################################################################################
 
 AKTA_CALIBRATIONS <- list(
   lab_sec = list(label = "Lab SEC column", vo = 8.23, vt = 24.00,
                  slope = -3.22448969353114, intercept = 5.92750021160459))
+
+# Colours offered for fraction highlight groups, in order.
+AKTA_HL_COLOURS <- c("#E9B949", "#56B4E9", "#E39AC6", "#2BC29A", "#F08A4B", "#B59BE0", "#9AA1AB")
 
 # ---- Reading UNICORN exports ---------------------------------------------------
 # Two layouts exist: the older UTF-16 tab-separated "matrix" export, and the
@@ -254,6 +262,111 @@ AKTA_CALIBRATIONS <- list(
   sprintf("Shiny.setInputValue('%s', %s, {priority: 'event'})", input_id, payload)
 }
 
+# ---- Peak labels -------------------------------------------------------------------
+# What peak labels show: any of "num", "ve", "mw", "h"; none when labels are off.
+.akta_label_parts <- function(input) {
+  if (isFALSE(input$peak_lbl_on)) return(character(0))
+  p <- input$peak_parts
+  if (is.null(p) && is.null(input$peak_lbl_on)) c("num", "ve") else as.character(p)
+}
+
+# Numbers for the peaks a view shows: 1, 2, ... in order of Ve among the peaks
+# whose label point (ve, top) is inside xr and yr. NA for the others.
+.akta_view_numbers <- function(ve, top, xr, yr = c(-Inf, Inf)) {
+  inside <- is.finite(ve) & is.finite(top) & ve >= xr[1] & ve <= xr[2] & top >= yr[1] & top <= yr[2]
+  out <- rep(NA_integer_, length(ve))
+  out[inside] <- as.integer(rank(ve[inside], ties.method = "first"))
+  out
+}
+
+# UV limits that decide whether a peak is in view: a zoomed UV range, else
+# typed UV limits, else none.
+.akta_view_ylim <- function(v) {
+  if (!is.null(v$y)) return(v$y)
+  yt <- c(v$yt, NA, NA)[1:2]
+  c(if (is.finite(yt[1])) yt[1] else -Inf, if (is.finite(yt[2])) yt[2] else Inf)
+}
+
+# Lines of each peak's label, the same on screen (HTML) and in figures
+# (plotmath, one expression per line). `num`: view numbers (NA = out of view,
+# so no label). The number is left out when only one peak is in view.
+.akta_peak_lines <- function(t, num, parts, html = TRUE) {
+  show_num <- "num" %in% parts && sum(!is.na(num)) > 1
+  q <- function(x) if (html) x else sprintf('"%s"', x)
+  lapply(seq_len(nrow(t)), function(i) {
+    if (is.na(num[i]) || !length(parts)) return(character(0))
+    n <- if (show_num) (if (html) sprintf("<b>%d</b>", num[i]) else sprintf('bold("%d")', num[i]))
+    v <- if ("ve" %in% parts) q(sprintf("%.2f mL", t$ve[i]))
+    first <- if (length(c(n, v))) paste(c(n, v), collapse = if (html) " " else "~~")
+    mw <- if ("mw" %in% parts && is.finite(t$mw[i])) q(sprintf("%.1f kDa", t$mw[i]))
+    h <- if ("h" %in% parts && is.finite(t$height[i])) q(sprintf("%.1f mAU", t$height[i]))
+    c(first, mw, h)
+  })
+}
+
+# ---- View range ------------------------------------------------------------------
+# Volume span of a set of runs.
+.akta_x_extent <- function(rs) {
+  if (!length(rs)) return(c(0, 1))
+  range(unlist(lapply(rs, function(x) range(x$data$uv280$v))))
+}
+
+# Min and max of what is drawn on the UV axis between xr[1] and xr[2].
+.akta_y_extent <- function(vis, r, norm, uv260, xr) {
+  ys <- unlist(lapply(vis, function(x) {
+    d <- x$draw; y <- d$y[d$v >= xr[1] & d$v <= xr[2]]
+    if (norm) 100 * y / max(x$data$uv280$y) else y
+  }))
+  if (isTRUE(uv260) && !is.null(r) && isTRUE(r$visible) && !is.null(r$data$uv260)) {
+    d <- r$data$uv260
+    ys <- c(ys, d$y[d$v >= xr[1] & d$v <= xr[2]] * (if (norm) 100 / max(r$data$uv280$y) else 1))
+  }
+  ys <- ys[is.finite(ys)]
+  if (!length(ys)) return(c(0, 1))
+  out <- range(ys)
+  if (diff(out) <= 0) out + c(-1, 1) else out
+}
+
+# Widen [lo, hi] so `top_px` / `bot_px` of free space (for peak labels and
+# fraction labels) sit above and below the data in a plot area `h_px` tall.
+.akta_pad_range <- function(lo_hi, top_px, bot_px, h_px) {
+  avail <- max(h_px - top_px - bot_px, 0.45 * h_px)
+  total <- diff(lo_hi) * h_px / avail
+  c(lo_hi[1] - bot_px / h_px * total, lo_hi[2] + top_px / h_px * total)
+}
+
+# Typed limits (NA = automatic) over an automatic range.
+.akta_merge_limits <- function(auto, typed) {
+  if (is.null(typed)) return(auto)
+  out <- auto; ok <- is.finite(typed); out[ok] <- typed[ok]
+  if (out[2] > out[1]) out else auto
+}
+
+# Reports the plot's ranges to Shiny after any zoom, pan or double-click.
+# Plotly is rebuilt on every redraw (purging its listeners), so this hook is
+# attached again each time.
+.akta_view_js <- "function(el, x, id) {
+  el.on('plotly_relayout', function(e) {
+    if (!e) return;
+    var ks = Object.keys(e);
+    var auto = ks.some(function(k) { return /^[xy]axis[0-9]*\\.autorange$/.test(k) && e[k]; });
+    var moved = ks.some(function(k) { return /^[xy]axis[0-9]*\\.range/.test(k); });
+    if (!auto && !moved) return;
+    var fl = el._fullLayout;
+    var g = function(a) { return fl[a] && fl[a].range && !fl[a].autorange ? [fl[a].range[0], fl[a].range[1]] : null; };
+    Shiny.setInputValue(id, auto ? {reset: true, n: Math.random()} :
+      {x: g('xaxis'), y: g('yaxis'), y2: g('yaxis2'), y3: g('yaxis3'), n: Math.random()}, {priority: 'event'});
+  });
+}"
+
+# Two number boxes side by side ("from" - "to").
+.akta_range_inputs <- function(id1, id2, ph1, ph2, label) {
+  shiny::div(class = "rng",
+    shiny::tags$input(type = "number", id = id1, step = "any", placeholder = ph1, `aria-label` = paste(label, "from")),
+    shiny::span("–"),
+    shiny::tags$input(type = "number", id = id2, step = "any", placeholder = ph2, `aria-label` = paste(label, "to")))
+}
+
 
 # ==== UI ===========================================================================
 akta_ws_ui <- function(id) {
@@ -282,13 +395,30 @@ akta_ws_ui <- function(id) {
 
   toolbar <- shiny::tagList(
     shiny::span(class = "t", "Chromatogram"),
-    shiny::span(class = "hint", "Drag to zoom · double-click to reset · click a peak to select it"),
+    shiny::span(class = "hint", "Drag to zoom · double-click for the whole run · click a peak to select it"),
     shiny::div(class = "r",
       shiny::actionButton(ns("export_open"), "Export figure…", class = "cg-btn primary"),
       shiny::downloadButton(ns("dl_traces"), "Traces CSV", class = "cg-btn"))
   )
 
+  # Apply sends the boxes' current text with the click, so a value typed just
+  # before pressing Enter is never missed.
+  apply_js <- sprintf(paste0("(function(){var g=function(i){var v=document.getElementById(i).value;",
+    "return v===''?null:Number(v);};Shiny.setInputValue('%s',{x1:g('%s'),x2:g('%s'),y1:g('%s'),y2:g('%s'),",
+    "n:Math.random()},{priority:'event'});})()"),
+    ns("ax_apply"), ns("ax_x1"), ns("ax_x2"), ns("ax_y1"), ns("ax_y2"))
+
   props <- shiny::tagList(
+    pp_group("Axes",
+      shiny::div(style = "display:grid; gap:0.35rem",
+        onkeydown = sprintf("if (event.key === 'Enter') { event.preventDefault(); %s; }", apply_js),
+        pp_fld("Volume (mL)", .akta_range_inputs(ns("ax_x1"), ns("ax_x2"), "start", "end", "Volume")),
+        pp_fld(shiny::textOutput(ns("ax_y_label"), inline = TRUE),
+               .akta_range_inputs(ns("ax_y1"), ns("ax_y2"), "auto", "auto", "UV"))),
+      shiny::div(class = "row-btns",
+        shiny::tags$button(type = "button", class = "cg-btn primary", onclick = apply_js, "Apply"),
+        shiny::actionButton(ns("ax_full"), "Whole run", class = "cg-btn")),
+      shiny::div(class = "hint", "Type a volume range to make figures you can compare (e.g. 5–15 mL). Blank UV limits fit the data in that range. Zooming on the plot fills in the volume.")),
     pp_group("Selected run", shiny::uiOutput(ns("run_props"))),
     pp_group("Integration",
       pp_fld("Min. peak height (%)", shiny::numericInput(ns("min_h"), NULL, 3, min = 0.5, max = 50, step = 0.5)),
@@ -308,21 +438,27 @@ akta_ws_ui <- function(id) {
       pp_fld("Vt, total volume (mL)", shiny::numericInput(ns("cal_vt"), NULL, cal$vt, step = 0.01)),
       pp_fld("Slope", shiny::numericInput(ns("cal_slope"), NULL, round(cal$slope, 4), step = 0.0001)),
       pp_fld("Intercept", shiny::numericInput(ns("cal_int"), NULL, round(cal$intercept, 4), step = 0.0001)),
-      shiny::checkboxInput(ns("show_vovt"), "Show Vo and Vt on the plot", TRUE),
+      shiny::checkboxInput(ns("show_vovt"), "Show Vo and Vt on the plot", FALSE),
       shiny::div(class = "hint", "log₁₀ MW (Da) = slope × Kav + intercept, Kav = (Ve − Vo) / (Vt − Vo). Valid for this column only; peaks outside Vo–Vt get no MW.")),
     pp_group("Fractions",
       shiny::checkboxInput(ns("frac_labels"), "Label fractions", TRUE),
-      shiny::checkboxInput(ns("pool_sel"), "Highlight fractions under the selected peak", TRUE),
-      pp_fld("Highlight", shiny::textInput(ns("hl_spec"), NULL, placeholder = "e.g. B8-B12, C3"), wide = TRUE),
-      pp_fld("Highlight colour", shiny::tags$input(type = "color", id = ns("hl_col_pick"), value = "#E9B949",
-        onchange = .js_event(ns("hl_col"), "this.value"), oninput = .js_event(ns("hl_col"), "this.value"))),
-      shiny::div(class = "hint", "Single (B8), list (B8, B9), or a range in collection order (A4-A8)."),
-      open = FALSE),
+      shiny::checkboxInput(ns("frac_lines"), "Dashed line up from each fraction", TRUE),
+      shiny::checkboxInput(ns("pool_sel"), "Mark fractions under the selected peak", TRUE),
+      shiny::div(class = "hint", style = "margin-top:.2rem", "Highlight fractions, one colour per row:"),
+      shiny::uiOutput(ns("hl_rows")),
+      shiny::uiOutput(ns("hl_note")),
+      shiny::div(class = "row-btns", shiny::actionButton(ns("hl_add"), "+ Add colour", class = "cg-btn")),
+      shiny::div(class = "hint", "Single (B8), list (B8, B9), or a range in collection order (A4-A8). Use a row per gel-lane colour to match a gel.")),
     pp_group("Display",
+      shiny::checkboxInput(ns("peak_lbl_on"), "Label peaks", TRUE),
+      shiny::div(class = "sub-opts", shiny::checkboxGroupInput(ns("peak_parts"), NULL,
+        c("Peak number" = "num", "Elution volume (Ve)" = "ve", "MW (kDa)" = "mw", "Height (mAU)" = "h"),
+        selected = c("num", "ve"))),
+      shiny::div(class = "hint", "Peaks are numbered 1, 2, … within the view; a lone peak isn't numbered. Peaks outside Vo–Vt have no MW."),
       shiny::checkboxInput(ns("shade"), "Shade integrated peaks", TRUE),
       shiny::checkboxInput(ns("normalise"), "Scale each run to its own maximum (overlays)", FALSE),
       pp_fld("Line width", shiny::numericInput(ns("lw"), NULL, 1.6, min = 0.5, max = 4, step = 0.1)),
-      open = FALSE)
+      shiny::div(class = "hint", "Peak labels and fraction lines look the same in exported figures."))
   )
 
   ws_layout(
@@ -350,8 +486,13 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
     sel_run     <- shiny::reactiveVal(NULL)
     peaks_store <- shiny::reactiveVal(list())          # run id -> data.frame(start, end, manual)
     sel_peak    <- shiny::reactiveVal(1L)
-    view_x      <- shiny::reactiveVal(NULL)
-    counter     <- new.env(parent = emptyenv()); counter$n <- 0L
+    # Plot ranges. x, y, y2, y3: what the plot shows (NULL = whole run / fit).
+    # yt: UV limits typed under Axes (NA = fit), also used for figures.
+    view        <- shiny::reactiveVal(list())
+    view_rev    <- shiny::reactiveVal(0L)              # bump to redraw with `view`
+    hl_groups   <- shiny::reactiveVal(list(h1 = list(spec = "", colour = AKTA_HL_COLOURS[1])))
+    hl_struct   <- shiny::reactiveVal(0L)              # bump when rows are added or removed
+    counter     <- new.env(parent = emptyenv()); counter$n <- 0L; counter$h <- 1L
 
     run_colour <- function(r, tok) {
       if (!is.null(r$colour) && !is.na(r$colour) && nzchar(r$colour)) r$colour
@@ -393,8 +534,12 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
 
     shiny::observeEvent(input$files, add_runs(input$files), ignoreInit = TRUE)
     shiny::observeEvent(input$load_example, load_example(), ignoreInit = TRUE)
-    shiny::observeEvent(input$clear, load_example(), ignoreInit = TRUE)
-    shiny::observeEvent(input$close_all, { runs(list()); peaks_store(list()); sel_run(NULL); view_x(NULL) }, ignoreInit = TRUE)
+    shiny::observeEvent(input$clear, {
+      reset_view()
+      counter$h <- 1L; hl_groups(list(h1 = list(spec = "", colour = AKTA_HL_COLOURS[1]))); hl_struct(hl_struct() + 1L)
+      load_example()
+    }, ignoreInit = TRUE)
+    shiny::observeEvent(input$close_all, { runs(list()); peaks_store(list()); sel_run(NULL); reset_view() }, ignoreInit = TRUE)
     first <- shiny::observe({ first$destroy(); tryCatch(load_example(), error = function(e)
       message("[Chromatography] example load failed: ", conditionMessage(e))) })
 
@@ -507,6 +652,19 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
       t
     })
 
+    # Peaks numbered within the view (NA = out of view), shared by the plot,
+    # the table and the editor. Updated only when the numbering changes, so a
+    # zoom redraws the plot only if it changes which peaks are in view.
+    peak_nums <- shiny::reactiveVal(integer(0))
+    shiny::observe({
+      t <- peak_tab(); r <- sel(); v <- view()
+      n <- if (is.null(t) || !nrow(t) || is.null(r)) integer(0) else {
+        scale <- if (isTRUE(input$normalise)) 100 / max(r$data$uv280$y) else 1
+        .akta_view_numbers(t$ve, pmax(t$height + t$b1, 0) * scale, v$x %||% c(-Inf, Inf), .akta_view_ylim(v))
+      }
+      if (!identical(n, shiny::isolate(peak_nums()))) peak_nums(n)
+    }, priority = 5)
+
     # Selecting a peak: table row, plot click
     shiny::observeEvent(reactable::getReactableState("peaks", "selected"), {
       i <- reactable::getReactableState("peaks", "selected")
@@ -522,10 +680,101 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
       t <- shiny::isolate(peak_tab())
       if (!is.null(t) && nrow(t)) reactable::updateReactable("peaks", selected = min(sel_peak(), nrow(t)))
     }, ignoreInit = TRUE)
-    shiny::observeEvent(suppressWarnings(plotly::event_data("plotly_relayout", source = src)), {
-      e <- plotly::event_data("plotly_relayout", source = src)
-      if (!is.null(e[["xaxis.range[0]"]])) view_x(c(e[["xaxis.range[0]"]], e[["xaxis.range[1]"]]))
-      else if (isTRUE(e[["xaxis.autorange"]])) view_x(NULL)
+
+    # ---- View range ----------------------------------------------------------------------
+    rng2 <- function(z) {
+      z <- suppressWarnings(as.numeric(unlist(z)))
+      if (length(z) == 2 && all(is.finite(z)) && z[1] != z[2]) sort(z) else NULL
+    }
+    num1 <- function(z) { z <- suppressWarnings(as.numeric(unlist(z))); if (length(z) == 1 && is.finite(z)) z else NA_real_ }
+    blank_or <- function(v, d) if (length(v) != 1 || !is.finite(v)) "" else round(v, d)
+    set_fields <- function(x = NULL, yt = NULL, y_too = TRUE) {
+      shiny::updateNumericInput(session, "ax_x1", value = blank_or(x[1], 2))
+      shiny::updateNumericInput(session, "ax_x2", value = blank_or(x[2], 2))
+      if (y_too) {
+        shiny::updateNumericInput(session, "ax_y1", value = blank_or(yt[1], 1))
+        shiny::updateNumericInput(session, "ax_y2", value = blank_or(yt[2], 1))
+      }
+    }
+    reset_view <- function() { view(list()); set_fields(); view_rev(view_rev() + 1L) }
+
+    # Zoom, pan or double-click on the plot (from .akta_view_js). The plot already
+    # shows the new range, so this only records it; a double-click redraws.
+    shiny::observeEvent(input$view_evt, {
+      e <- input$view_evt
+      if (isTRUE(e$reset)) { reset_view(); return() }
+      v <- view()
+      v$x <- rng2(e$x); v$y <- rng2(e$y); v$y2 <- rng2(e$y2); v$y3 <- rng2(e$y3)
+      view(v); set_fields(v$x, y_too = FALSE)
+    })
+    shiny::observeEvent(input$ax_apply, {
+      e <- input$ax_apply; vis <- Filter(function(x) isTRUE(x$visible), runs())
+      full <- .akta_x_extent(if (length(vis)) vis else runs())
+      x <- c(num1(e$x1), num1(e$x2)); y <- c(num1(e$y1), num1(e$y2))
+      if (all(is.na(x))) xr <- NULL else {
+        xr <- ifelse(is.na(x), full, x)
+        if (xr[2] <= xr[1]) { shiny::showNotification("The volume range must end after it starts.", type = "warning"); return() }
+      }
+      if (all(is.finite(y)) && y[2] <= y[1]) {
+        shiny::showNotification("The UV range must end above where it starts.", type = "warning"); return()
+      }
+      view(list(x = xr, yt = if (all(is.na(y))) NULL else y))
+      set_fields(xr, y); view_rev(view_rev() + 1L)
+    })
+    shiny::observeEvent(input$ax_full, reset_view())
+    # Scaling to % changes the UV units, so drop UV limits. Runs before the redraw.
+    shiny::observeEvent(input$normalise, {
+      v <- view(); v$y <- NULL; v$yt <- NULL; view(v)
+      shiny::updateNumericInput(session, "ax_y1", value = ""); shiny::updateNumericInput(session, "ax_y2", value = "")
+    }, ignoreInit = TRUE, priority = 10)
+    output$ax_y_label <- shiny::renderText(if (isTRUE(input$normalise)) "UV (%)" else "UV (mAU)")
+
+    # ---- Fraction highlight groups ---------------------------------------------------------
+    # Rows are redrawn only when one is added or removed, so typing isn't interrupted.
+    output$hl_rows <- shiny::renderUI({
+      hl_struct(); gs <- shiny::isolate(hl_groups())
+      if (!length(gs)) return(NULL)
+      shiny::tagList(lapply(names(gs), function(id) {
+        g <- gs[[id]]
+        send <- function(field, val) .js_event(ns("hl_set"), sprintf("{id:'%s', %s:%s}", id, field, val))
+        later <- function(field) sprintf("var s=this; clearTimeout(s._t); s._t=setTimeout(function(){%s}, 300)", send(field, "s.value"))
+        shiny::div(class = "hl-row",
+          shiny::tags$input(type = "color", value = g$colour, `aria-label` = "Highlight colour",
+            oninput = later("colour"), onchange = send("colour", "this.value")),
+          shiny::tags$input(type = "text", value = g$spec, placeholder = "e.g. B8-B12, C3", `aria-label` = "Fractions to highlight",
+            oninput = later("spec"), onchange = send("spec", "this.value")),
+          shiny::tags$button(type = "button", class = "cg-btn icon", title = "Remove this colour", `aria-label` = "Remove highlight",
+            onclick = .js_event(ns("hl_del"), sprintf("'%s'", id)), "×"))
+      }))
+    })
+    shiny::observeEvent(input$hl_set, {
+      e <- input$hl_set; gs <- hl_groups(); if (is.null(gs[[e$id]])) return()
+      if (!is.null(e$spec)) gs[[e$id]]$spec <- as.character(e$spec)
+      if (!is.null(e$colour)) gs[[e$id]]$colour <- as.character(e$colour)
+      if (!identical(gs, hl_groups())) hl_groups(gs)
+    })
+    shiny::observeEvent(input$hl_add, {
+      gs <- hl_groups(); used <- toupper(vapply(gs, `[[`, "", "colour"))
+      col <- setdiff(AKTA_HL_COLOURS, used)[1]
+      if (is.na(col)) col <- AKTA_HL_COLOURS[(length(gs) %% length(AKTA_HL_COLOURS)) + 1L]
+      counter$h <- counter$h + 1L; gs[[paste0("h", counter$h)]] <- list(spec = "", colour = col)
+      hl_groups(gs); hl_struct(hl_struct() + 1L)
+    })
+    shiny::observeEvent(input$hl_del, {
+      gs <- hl_groups(); gs[[input$hl_del]] <- NULL; hl_groups(gs); hl_struct(hl_struct() + 1L)
+    })
+    # Say when a row matches nothing, so a typo doesn't fail silently.
+    output$hl_note <- shiny::renderUI({
+      gs <- hl_groups(); fr <- sel()$data$fractions
+      specs <- vapply(gs, `[[`, "", "spec"); specs <- specs[nzchar(trimws(specs))]
+      if (!length(specs)) return(NULL)
+      if (is.null(fr) || !nrow(fr)) return(shiny::div(class = "hint", "This run has no fractions."))
+      miss <- unique(unlist(lapply(specs, function(s) {
+        toks <- .tokenize_highlight_spec(s)
+        bad <- toks[vapply(toks, function(tk) !length(.resolve_token(tk, fr)), TRUE)]
+        vapply(bad, function(tk) if (tk$kind == "range") paste0(tk$from, "-", tk$to) else tk$term, "")
+      })))
+      if (length(miss)) shiny::div(class = "hint note-w", sprintf("No fractions match: %s", paste(miss, collapse = ", ")))
     })
 
     # Editing the selected peak
@@ -533,13 +782,17 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
       t <- peak_tab(); r <- sel(); k <- sel_peak()
       if (is.null(t) || !nrow(t) || is.null(r) || k > nrow(t))
         return(shiny::div(class = "hint", "No peaks. Zoom to a region and use “Add peak from zoom”."))
+      nums <- peak_nums(); in_view <- length(nums) == nrow(t) && !is.na(nums[k])
+      name <- if (in_view) sprintf("Peak %d", nums[k]) else "Selected peak"
       num_in <- function(field, val) shiny::tags$input(type = "number", step = "0.01", class = "num",
-        value = sprintf("%.2f", val), `aria-label` = paste("Peak", k, field),
+        value = sprintf("%.2f", val), `aria-label` = paste(name, field),
         onchange = .js_event(ns("peak_edit"), sprintf("{run:'%s', peak:%d, field:'%s', v:this.value}", r$id, k, field)))
       shiny::tagList(
-        shiny::div(class = "hint", style = "margin-top:.3rem", sprintf("Peak %d bounds (mL)", k)),
+        shiny::div(class = "hint", style = "margin-top:.3rem",
+          sprintf("%s bounds (mL)%s", name, if (in_view) "" else " · out of view")),
         pp_fld("Start", num_in("start", t$start[k])), pp_fld("End", num_in("end", t$end[k])),
-        shiny::div(class = "row-btns", shiny::actionButton(ns("peak_del"), sprintf("Delete peak %d", k), class = "cg-btn")))
+        shiny::div(class = "row-btns", shiny::actionButton(ns("peak_del"),
+          if (in_view) sprintf("Delete peak %d", nums[k]) else "Delete selected peak", class = "cg-btn")))
     })
     shiny::observeEvent(input$peak_edit, {
       e <- input$peak_edit; ps <- peaks_store(); st <- ps[[e$run]]
@@ -558,7 +811,7 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
       ps[[id]] <- st[-k, , drop = FALSE]; peaks_store(ps); sel_peak(max(1L, k - 1L))
     })
     shiny::observeEvent(input$peak_add, {
-      id <- sel_run(); r <- sel(); vx <- view_x()
+      id <- sel_run(); r <- sel(); vx <- view()$x
       if (is.null(r)) return()
       if (is.null(vx) || diff(vx) >= 0.9 * diff(range(r$data$uv280$v))) {
         shiny::showNotification("Zoom in on the region first (drag across it on the plot), then add the peak.",
@@ -573,9 +826,10 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
     # ---- Plot ---------------------------------------------------------------------------
     output$plot <- plotly::renderPlotly({
       tok <- cg_tokens(dark()); rs <- runs()
+      view_rev(); v <- shiny::isolate(view())       # zooming alone doesn't redraw
       base_layout <- list(paper_bgcolor = "rgba(0,0,0,0)", plot_bgcolor = "rgba(0,0,0,0)",
         font = list(family = "IBM Plex Sans, Segoe UI, sans-serif", size = 12, color = tok$ink2),
-        margin = list(l = 64, r = 20, t = 30, b = 46), uirevision = "akta")
+        margin = list(l = 64, r = 20, t = 30, b = 46))
       if (!length(rs)) {
         p <- plotly::plot_ly(source = src, type = "scatter", mode = "lines")
         return(do.call(plotly::layout, c(list(p), base_layout, list(
@@ -597,7 +851,7 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
           line = list(color = run_colour(x, tok), width = lw),
           hovertemplate = paste0("%{y:.1f} ", if (norm) "%" else "mAU", "<extra>", x$name, "</extra>"))
       }
-      shapes <- list(); ann <- list()
+      shapes <- list(); ann <- list(); lbl_n <- 0L
       primary_visible <- !is.null(r) && isTRUE(r$visible)
       if (primary_visible) {
         scale <- if (norm) 100 / max(r$data$uv280$y) else 1
@@ -619,32 +873,48 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
               hoverinfo = "skip", showlegend = FALSE)
           }
         }
-        if (!is.null(t) && nrow(t)) for (i in seq_len(nrow(t))) {
-          ann[[length(ann) + 1]] <- list(x = t$ve[i], y = (max(t$height[i] + t$b1[i], 0)) * scale, xref = "x", yref = "y",
-            text = sprintf("<b>%d</b> %.2f mL", i, t$ve[i]), showarrow = TRUE, arrowhead = 0, arrowwidth = 1,
-            arrowcolor = tok$ink3, ax = 0, ay = -22, font = list(size = 11, color = if (i == k) tok$accent else tok$ink),
-            bgcolor = tok$surface, bordercolor = if (i == k) tok$accent else tok$line_strong, borderpad = 2)
+        # Labels for the peaks in view, numbered within the view. The box sits
+        # on a short stem above the peak.
+        if (!is.null(t) && nrow(t)) {
+          nums <- peak_nums(); if (length(nums) != nrow(t)) nums <- seq_len(nrow(t))
+          lab_lines <- .akta_peak_lines(t, nums, .akta_label_parts(input))
+          for (i in seq_len(nrow(t))) if (length(lab_lines[[i]])) {
+            ann[[length(ann) + 1]] <- list(x = t$ve[i], y = (max(t$height[i] + t$b1[i], 0)) * scale, xref = "x", yref = "y",
+              text = paste(lab_lines[[i]], collapse = "<br>"), showarrow = TRUE, arrowhead = 0, arrowwidth = 1,
+              arrowcolor = tok$ink3, ax = 0, ay = -12, yanchor = "bottom",
+              font = list(size = 11, color = if (i == k) tok$accent else tok$ink),
+              bgcolor = tok$surface, bordercolor = if (i == k) tok$accent else tok$line_strong, borderpad = 2)
+          }
+          lbl_n <- max(0L, lengths(lab_lines))
         }
         fr <- r$data$fractions
         if (isTRUE(input$c_frac) && !is.null(fr) && nrow(fr)) {
-          step_lbl <- max(1L, ceiling(nrow(fr) / 32))
           pool <- if (isTRUE(input$pool_sel) && !is.null(t) && nrow(t) && k <= nrow(t)) c(t$start[k], t$end[k]) else NULL
-          for (i in seq_len(nrow(fr))) {
-            v <- fr$volume[i]
-            in_pool <- !is.null(pool) && v < pool[2] && (if (i < nrow(fr)) fr$volume[i + 1] else Inf) > pool[1]
-            shapes[[length(shapes) + 1]] <- list(type = "line", x0 = v, x1 = v, y0 = 0, y1 = 0.035, xref = "x", yref = "paper",
-              line = list(color = if (in_pool) tok$accent else tok$line_strong, width = 1))
-            if (isTRUE(input$frac_labels) && (i %% step_lbl == 1 || step_lbl == 1 || in_pool))
-              ann[[length(ann) + 1]] <- list(x = v, y = 0.045, xref = "x", yref = "paper", text = .akta_short_frac(fr$label[i]),
-                showarrow = FALSE, textangle = -90, xanchor = "left", yanchor = "bottom",
-                font = list(size = 9, color = if (in_pool) tok$accent else tok$ink3, family = "IBM Plex Mono, monospace"))
-          }
-          groups <- .compile_highlight_groups(list(list(spec = input$hl_spec, colour = input$hl_col %||% "#E9B949")), fr)
+          groups <- .compile_highlight_groups(hl_groups(), fr)
+          lit <- unique(unlist(lapply(groups, `[[`, "labels")))
           for (g in groups) {
             rects <- .fraction_rects(fr, g$labels)
             if (!is.null(rects)) for (j in seq_len(nrow(rects)))
               shapes[[length(shapes) + 1]] <- list(type = "rect", x0 = rects$xmin[j], x1 = rects$xmax[j], y0 = 0, y1 = 1,
-                xref = "x", yref = "paper", fillcolor = g$colour, opacity = 0.22, line = list(width = 0), layer = "below")
+                xref = "x", yref = "paper", fillcolor = g$colour, opacity = 0.28, line = list(width = 0), layer = "below")
+          }
+          # Every fraction is labelled; plotly hides the ones outside the view.
+          for (i in seq_len(nrow(fr))) {
+            fv <- fr$volume[i]
+            in_pool <- !is.null(pool) && fv < pool[2] && (if (i < nrow(fr)) fr$volume[i + 1] else Inf) > pool[1]
+            shapes[[length(shapes) + 1]] <- list(type = "line", x0 = fv, x1 = fv, y0 = 0, y1 = 0.035, xref = "x", yref = "paper",
+              line = list(color = if (in_pool) tok$accent else tok$line_strong, width = 1))
+            if (!isFALSE(input$frac_lines))
+              shapes[[length(shapes) + 1]] <- list(type = "line", x0 = fv, x1 = fv, y0 = 0.035, y1 = 1, xref = "x", yref = "paper",
+                layer = "below", line = list(color = tok$line_strong, width = 0.8, dash = "dot"))
+            if (isTRUE(input$frac_labels)) {
+              lab <- .akta_short_frac(fr$label[i])
+              ann[[length(ann) + 1]] <- list(x = fv, y = 0.045, xref = "x", yref = "paper",
+                text = if (fr$label[i] %in% lit) paste0("<b>", lab, "</b>") else lab,
+                showarrow = FALSE, textangle = -90, xanchor = "left", yanchor = "bottom",
+                font = list(size = 9, color = if (in_pool) tok$accent else if (fr$label[i] %in% lit) tok$ink else tok$ink3,
+                            family = "IBM Plex Mono, monospace"))
+            }
           }
         }
         if (show_cond) {
@@ -671,31 +941,57 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
         gridcolor = tok$line, linecolor = tok$line_strong, zeroline = FALSE, tickfont = list(color = tok$ink3, size = 11),
         showline = TRUE, ticks = "outside", tickcolor = tok$line_strong), extra)
       both <- show_cond && show_concb
+
+      # Ranges: the stored view, else the whole run with the UV fitted to it.
+      # The fit leaves room above peaks for their labels and below the
+      # baseline for fraction labels, so neither sits on the trace.
+      xr <- v$x %||% .akta_x_extent(if (length(vis)) vis else rs)
+      yr <- v$y
+      if (is.null(yr)) {
+        h_px <- max(120, (shiny::isolate(session$clientData[[paste0("output_", ns("plot"), "_height")]]) %||% 380) - 76)
+        fr <- if (primary_visible) r$data$fractions else NULL
+        frac_on <- isTRUE(input$c_frac) && !is.null(fr) && nrow(fr) > 0
+        lab_px <- if (frac_on && isTRUE(input$frac_labels)) {
+          inside <- fr$label[fr$volume >= xr[1] & fr$volume <= xr[2]]
+          if (length(inside)) max(nchar(.akta_short_frac(inside))) * 5.6 + 4 else 0
+        } else 0
+        bot_px <- if (frac_on) 0.045 * h_px + lab_px + 3 else 6
+        top_px <- if (lbl_n > 0) 12 + lbl_n * 14.5 + 16 else 10
+        fit <- .akta_y_extent(vis, r, norm, isTRUE(input$c_uv260), xr)
+        yr <- .akta_merge_limits(.akta_pad_range(fit, top_px, bot_px, h_px), v$yt)
+      }
+
       lay <- c(base_layout, list(
-        xaxis = axis("Volume (mL)", list(domain = c(0, if (both) 0.93 else 1))),
-        yaxis = axis(if (norm) "UV 280 nm (% of run maximum)" else "UV 280 nm (mAU)"),
+        xaxis = axis("Volume (mL)", list(domain = c(0, if (both) 0.93 else 1), range = xr, autorange = FALSE)),
+        yaxis = axis(if (norm) "UV 280 nm (% of run maximum)" else "UV 280 nm (mAU)", list(range = yr, autorange = FALSE)),
         hovermode = "x unified", dragmode = "zoom", shapes = shapes, annotations = ann,
         legend = list(orientation = "h", x = 0, y = 1.02, yanchor = "bottom", font = list(size = 11, color = tok$ink2),
                       bgcolor = "rgba(0,0,0,0)"),
         hoverlabel = list(bgcolor = tok$surface, bordercolor = tok$line_strong, font = list(color = tok$ink, size = 11))))
       if (show_cond) lay$yaxis2 <- axis("Conductance (mS/cm)", list(overlaying = "y", side = "right", showgrid = FALSE,
-        tickfont = list(color = tok$cond, size = 11), title = list(text = "Conductance (mS/cm)", font = list(color = tok$cond, size = 12))))
+        tickfont = list(color = tok$cond, size = 11), title = list(text = "Conductance (mS/cm)", font = list(color = tok$cond, size = 12)),
+        range = v$y2, autorange = is.null(v$y2)))
       if (show_concb) lay$yaxis3 <- axis(r$data$concb_label, list(overlaying = "y", side = "right", showgrid = FALSE,
-        range = c(0, 100), anchor = if (both) "free" else "x", position = if (both) 1 else NULL,
+        range = v$y3 %||% c(0, 100), anchor = if (both) "free" else "x", position = if (both) 1 else NULL,
         tickfont = list(color = tok$concb, size = 11), title = list(text = paste0(r$data$concb_label, " (%)"),
         font = list(color = tok$concb, size = 12))))
       if (show_cond || show_concb) lay$margin$r <- if (both) 110 else 64
       p <- do.call(plotly::layout, c(list(p), lay))
-      p <- plotly::config(p, displaylogo = FALSE, scrollZoom = FALSE,
-        modeBarButtonsToRemove = c("lasso2d", "select2d", "toImage", "autoScale2d", "hoverCompareCartesian", "hoverClosestCartesian"))
-      p <- plotly::event_register(p, "plotly_click"); plotly::event_register(p, "plotly_relayout")
+      # Double-click and the autoscale button go to the whole run (not back to
+      # the range of the last redraw); the hook then records it.
+      p <- plotly::config(p, displaylogo = FALSE, scrollZoom = FALSE, doubleClick = "autosize",
+        modeBarButtonsToRemove = c("lasso2d", "select2d", "toImage", "resetScale2d", "hoverCompareCartesian", "hoverClosestCartesian"))
+      p <- plotly::event_register(p, "plotly_click")
+      htmlwidgets::onRender(p, .akta_view_js, data = ns("view_evt"))
     })
 
     # ---- Peak table -----------------------------------------------------------------------
     output$dock_title <- shiny::renderText({ r <- sel(); if (is.null(r)) "Peak table" else paste("Peak table ·", r$name) })
     output$dock_sub <- shiny::renderText({
       t <- peak_tab(); if (is.null(t)) return("")
-      sprintf("%d peak%s · Ve = %s · baseline: %s", nrow(t), if (nrow(t) == 1) "" else "s",
+      nv <- sum(!is.na(peak_nums()))
+      sprintf("%d peak%s%s · Ve = %s · baseline: %s", nrow(t), if (nrow(t) == 1) "" else "s",
+              if (nrow(t) && nv < nrow(t)) sprintf(" (%d in view)", nv) else "",
               if (identical(input$ve_mode, "centroid")) "UV-weighted centroid" else "peak maximum",
               switch(input$baseline %||% "start", start = "run start", zero = "zero", line = "line under each peak"))
     })
@@ -704,10 +1000,16 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
       if (is.null(t) || !nrow(t)) t <- data.frame(peak = integer(0), ve = numeric(0), start = numeric(0), end = numeric(0),
         height = numeric(0), area = numeric(0), pct = numeric(0), kav = numeric(0), mw = numeric(0), pool = character(0), note = character(0))
       df <- t[, c("peak", "ve", "start", "end", "height", "area", "pct", "kav", "mw", "pool", "note")]
+      # Numbered as on the plot: within the view, with "–" for peaks out of view.
+      nums <- peak_nums(); out_view <- rep(FALSE, nrow(df))
+      if (nrow(df) && length(nums) == nrow(df)) {
+        out_view <- is.na(nums); df$peak <- ifelse(out_view, "–", as.character(nums))
+      }
       num <- function(name, d, w = 70) reactable::colDef(name = name, minWidth = w, align = "right", class = "cg-num",
         cell = function(v) cg_fmt(v, d))
       reactable::reactable(df, selection = "single", onClick = "select", defaultSelected = if (nrow(df)) min(shiny::isolate(sel_peak()), nrow(df)),
         compact = TRUE, highlight = TRUE, pagination = FALSE, sortable = FALSE, fullWidth = TRUE,
+        rowClass = function(i) if (isTRUE(out_view[i])) "out-view",
         rowStyle = reactable::JS("function(row){ if (row && row.selected) return {background:'var(--cg-accent-soft)'} }"),
         theme = reactable::reactableTheme(color = "var(--cg-ink)", backgroundColor = "var(--cg-surface)",
           borderColor = "var(--cg-line)", highlightColor = "var(--cg-sel)", cellPadding = "5px 8px",
@@ -742,20 +1044,26 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
         shiny::span(sprintf("%d run%s open", length(rs), if (length(rs) == 1) "" else "s")),
         if (!is.null(r)) shiny::span(sprintf("%s · %s points", r$name, format(r$n, big.mark = " "))),
         if (!is.null(t)) shiny::span(sprintf("%d peaks", nrow(t))),
+        if (!is.null(view()$x)) shiny::span(sprintf("View %.2f–%.2f mL", view()$x[1], view()$x[2])),
         shiny::span(sprintf("Calibration: Vo %.2f / Vt %.2f mL", cal$vo, cal$vt)),
         shiny::span("Chromatography · v2 preview"))
     })
 
     # ---- Exports ------------------------------------------------------------------------------
-    shiny::observeEvent(input$export_open, shiny::showModal(export_modal(ns, "Export chromatogram")))
+    shiny::observeEvent(input$export_open, shiny::showModal(export_modal(ns, "Export chromatogram",
+      range_choices = c("Volume range on screen" = "view", "Whole run" = "full"),
+      hint = "Figures are drawn white with black axes. The UV axis fits the data in the range, unless you typed UV limits under Axes.")))
     export_preset_observer(input, session)
     output$exp_go <- shiny::downloadHandler(
       filename = function() ts_filename("AKTA_chromatogram", input$exp_fmt %||% "tiff"),
       content = function(file) {
         rs <- Filter(function(x) isTRUE(x$visible), runs())
         if (!length(rs)) stop("No visible runs to export.")
-        xr <- if (identical(input$exp_range, "view") && !is.null(view_x())) sort(view_x()) else NULL
-        g <- .akta_figure(rs, sel(), peak_tab(), sel_peak(), input, calib(), xr, as.numeric(input$exp_pt %||% 8))
+        v <- view()
+        xr <- if (identical(input$exp_range, "full")) NULL else v$x
+        g <- .akta_figure(rs, sel(), peak_tab(), sel_peak(), input, calib(), xr, v$yt,
+                          as.numeric(input$exp_pt %||% 8), hl_groups(), as.numeric(input$exp_h %||% 100),
+                          as.numeric(input$exp_w %||% 180))
         export_save(file, g, input)
         shiny::removeModal()
       })
@@ -800,72 +1108,139 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
 }
 
 # ---- Publication figure (ggplot) ---------------------------------------------------
-.akta_figure <- function(vis, r, t, k, input, cal, xr, pt) {
+# A figure peak label: a white box holding one line per entry (plotmath),
+# sized to its text, `stem_mm` above the point it is drawn at.
+.akta_label_grob <- function(lines, pt, stem_mm) {
+  lh <- grid::unit(pt * 1.2, "pt"); pad <- grid::unit(pt * 0.3, "pt"); n <- length(lines)
+  y0 <- grid::unit(0, "npc") + grid::unit(stem_mm, "mm")
+  txt <- lapply(seq_len(n), function(i) grid::textGrob(parse(text = lines[i])[[1]], y = y0 + pad + lh * (n - i + 0.5),
+    gp = grid::gpar(fontsize = pt, col = "black")))
+  box <- grid::rectGrob(y = y0, width = do.call(max, lapply(txt, grid::grobWidth)) + pad * 2.4,
+    height = lh * n + pad * 2, just = c("centre", "bottom"), gp = grid::gpar(fill = "white", col = "grey45", lwd = 0.6))
+  grid::gTree(children = do.call(grid::gList, c(list(box), txt)))
+}
+# The line from a peak up to its label box.
+.akta_stem_grob <- function(stem_mm) {
+  grid::segmentsGrob(0.5, 0, 0.5, grid::unit(stem_mm, "mm"), gp = grid::gpar(col = "grey45", lwd = 0.6))
+}
+
+# `xr`: volume range (NULL = whole run). `yt`: typed UV limits (NA = fit to the
+# data in xr). `groups`: fraction highlight groups. `h_mm`: figure height, used
+# to size the band under the trace that holds the fraction labels.
+.akta_figure <- function(vis, r, t, k, input, cal, xr, yt, pt, groups = list(), h_mm = 100, w_mm = 180) {
   tok <- cg_tokens(FALSE); norm <- isTRUE(input$normalise); lw <- (input$lw %||% 1.6) * 0.35
   col_of <- function(x) if (!is.null(x$colour) && !is.na(x$colour) && nzchar(x$colour)) x$colour
                         else tok$data[((x$col_idx - 1L) %% length(tok$data)) + 1L]
+  if (is.null(xr)) xr <- .akta_x_extent(vis)
+  inx <- function(v) v >= xr[1] & v <= xr[2]
   uv <- do.call(rbind, lapply(vis, function(x) {
-    d <- x$data$uv280; y <- if (norm) 100 * d$y / max(d$y) else d$y
-    data.frame(v = d$v, y = y, run = x$name)
+    d <- x$data$uv280; d <- d[inx(d$v), , drop = FALSE]
+    data.frame(v = d$v, y = if (norm) 100 * d$y / max(x$data$uv280$y) else d$y, run = rep(x$name, nrow(d)))
   }))
   uv$run <- factor(uv$run, levels = vapply(vis, `[[`, "", "name"))
   cols <- stats::setNames(vapply(vis, col_of, ""), vapply(vis, `[[`, "", "name"))
-  yl <- range(uv$y, na.rm = TRUE); ys <- diff(yl)
-  g <- ggplot2::ggplot()
   prim <- !is.null(r) && isTRUE(r$visible)
   scale <- if (prim && norm) 100 / max(r$data$uv280$y) else 1
-  fr <- if (prim) r$data$fractions else NULL
-  if (prim && isTRUE(input$c_frac) && !is.null(fr) && nrow(fr)) {
-    groups <- .compile_highlight_groups(list(list(spec = input$hl_spec, colour = input$hl_col %||% "#E9B949")), fr)
-    for (grp in groups) { rects <- .fraction_rects(fr, grp$labels)
-      if (!is.null(rects)) g <- g + ggplot2::annotate("rect", xmin = rects$xmin, xmax = rects$xmax, ymin = -Inf, ymax = Inf,
-        fill = grp$colour, alpha = 0.25) }
+  show260 <- prim && isTRUE(input$c_uv260) && !is.null(r$data$uv260)
+  yl <- .akta_merge_limits(.akta_y_extent(vis, r, norm, show260, xr), yt); ys <- diff(yl)
+
+  fr <- if (prim && isTRUE(input$c_frac)) r$data$fractions else NULL
+  if (!is.null(fr) && !nrow(fr)) fr <- NULL
+  fr_in <- if (is.null(fr)) NULL else fr[inx(fr$volume), , drop = FALSE]
+  has_fr <- !is.null(fr_in) && nrow(fr_in) > 0
+  # Peak labels, numbered within this figure's range as on screen.
+  lab_lines <- if (prim && !is.null(t) && nrow(t)) {
+    nums <- .akta_view_numbers(t$ve, pmax(t$height + t$b1, 0) * scale, xr, .akta_view_ylim(list(yt = yt)))
+    .akta_peak_lines(t, nums, .akta_label_parts(input), html = FALSE)
+  } else list()
+  lbl_n <- max(0L, lengths(lab_lines))
+  # Room in mm: under the data for fraction ticks and labels, above it for
+  # peak labels. Turned into expansion fractions of the UV range.
+  panel_mm <- max(25, h_mm - 18)
+  txt <- pt * 0.75
+  lab_mm <- if (has_fr && isTRUE(input$frac_labels)) max(nchar(.akta_short_frac(fr_in$label))) * 0.62 * txt * 0.3528 + 0.6 else 0
+  band_mm <- if (has_fr) 1.2 + 0.6 + lab_mm + 0.6 else 0.03 * panel_mm
+  pt_mm <- pt * 0.3528; stem_mm <- pt_mm * 1.1
+  top_mm <- if (lbl_n) stem_mm + (lbl_n * 1.2 + 0.6) * pt_mm + 1 else 0.04 * panel_mm
+  free <- max(0.4, 1 - (band_mm + top_mm) / panel_mm)
+  mb <- band_mm / panel_mm / free; mt <- top_mm / panel_mm / free
+  u <- ys * (1 + mb + mt) / panel_mm                         # data units per mm
+
+  g <- ggplot2::ggplot()
+  lit <- character(0)
+  if (!is.null(fr)) for (grp in .compile_highlight_groups(groups, fr)) {
+    lit <- c(lit, grp$labels); rects <- .fraction_rects(fr, grp$labels)
+    if (!is.null(rects)) g <- g + ggplot2::annotate("rect", xmin = rects$xmin, xmax = rects$xmax, ymin = -Inf, ymax = Inf,
+      fill = grp$colour, alpha = 0.3)
   }
+  if (has_fr && !isFALSE(input$frac_lines)) g <- g +
+    ggplot2::annotate("segment", x = fr_in$volume, xend = fr_in$volume, y = yl[1], yend = Inf,
+                      linetype = "22", linewidth = 0.2, colour = "grey65")
   if (prim && isTRUE(input$shade) && !is.null(t) && nrow(t)) for (i in seq_len(nrow(t))) {
-    d <- r$data$uv280; seg <- d[d$v >= t$start[i] & d$v <= t$end[i], , drop = FALSE]
+    d <- r$data$uv280; seg <- d[d$v >= max(t$start[i], xr[1]) & d$v <= min(t$end[i], xr[2]), , drop = FALSE]
     if (nrow(seg) < 2) next
-    base <- seq(t$b1[i], t$b2[i], length.out = nrow(seg))
+    base <- stats::approx(c(t$start[i], t$end[i]), c(t$b1[i], t$b2[i]), seg$v, rule = 2)$y
     g <- g + ggplot2::geom_ribbon(data = data.frame(v = seg$v, lo = base * scale, hi = seg$y * scale),
       ggplot2::aes(x = v, ymin = lo, ymax = hi), fill = "grey55", alpha = if (i == k) 0.45 else 0.25)
   }
-  if (isTRUE(input$show_vovt)) g <- g +
-    ggplot2::geom_vline(xintercept = c(cal$vo, cal$vt), linetype = "22", linewidth = 0.3, colour = "grey40") +
-    ggplot2::annotate("text", x = c(cal$vo, cal$vt), y = yl[2], label = c("Vo", "Vt"), hjust = 1.2, vjust = 1,
-                      size = pt / ggplot2::.pt * 0.9, colour = "grey30")
+  if (isTRUE(input$show_vovt)) {
+    vv <- c(Vo = cal$vo, Vt = cal$vt); vv <- vv[is.finite(vv) & inx(vv)]
+    if (length(vv)) g <- g +
+      ggplot2::geom_vline(xintercept = vv, linetype = "22", linewidth = 0.3, colour = "grey40") +
+      ggplot2::annotate("text", x = vv, y = yl[2], label = names(vv), hjust = 1.2, vjust = 1,
+                        size = pt / ggplot2::.pt * 0.9, colour = "grey30")
+  }
   g <- g + ggplot2::geom_line(data = uv, ggplot2::aes(x = v, y = y, colour = run), linewidth = lw) +
     ggplot2::scale_colour_manual(values = cols)
-  if (prim && isTRUE(input$c_uv260) && !is.null(r$data$uv260)) g <- g +
-    ggplot2::geom_line(data = data.frame(v = r$data$uv260$v, y = r$data$uv260$y * scale), ggplot2::aes(x = v, y = y),
-                       linetype = "13", linewidth = lw * 0.8, colour = tok$uv260)
+  if (show260) {
+    d <- r$data$uv260; d <- d[inx(d$v), , drop = FALSE]
+    g <- g + ggplot2::geom_line(data = data.frame(v = d$v, y = d$y * scale), ggplot2::aes(x = v, y = y),
+                                linetype = "13", linewidth = lw * 0.8, colour = tok$uv260)
+  }
   sec <- ggplot2::waiver()
   if (prim && isTRUE(input$c_cond) && !is.null(r$data$cond)) {
-    cd <- r$data$cond; cr <- range(cd$y); cr <- if (diff(cr) == 0) cr + c(-1, 1) else cr
-    f <- function(y) (y - cr[1]) / diff(cr) * ys + yl[1]
-    g <- g + ggplot2::geom_line(data = data.frame(v = cd$v, y = f(cd$y)), ggplot2::aes(x = v, y = y),
-                                linewidth = lw * 0.8, colour = tok$cond)
-    sec <- ggplot2::sec_axis(~ (. - yl[1]) / ys * diff(cr) + cr[1], name = "Conductance (mS/cm)")
+    cd <- r$data$cond; cd <- cd[inx(cd$v), , drop = FALSE]
+    if (nrow(cd) > 1) {
+      cr <- range(cd$y); cr <- if (diff(cr) == 0) cr + c(-1, 1) else cr
+      f <- function(y) (y - cr[1]) / diff(cr) * ys + yl[1]
+      g <- g + ggplot2::geom_line(data = data.frame(v = cd$v, y = f(cd$y)), ggplot2::aes(x = v, y = y),
+                                  linewidth = lw * 0.8, colour = tok$cond)
+      sec <- ggplot2::sec_axis(~ (. - yl[1]) / ys * diff(cr) + cr[1], name = "Conductance (mS/cm)")
+    }
   }
   if (prim && isTRUE(input$c_concb) && !is.null(r$data$concb)) {
-    cb <- r$data$concb
+    cb <- r$data$concb; cb <- cb[inx(cb$v), , drop = FALSE]
     g <- g + ggplot2::geom_line(data = data.frame(v = cb$v, y = cb$y / 100 * ys + yl[1]), ggplot2::aes(x = v, y = y),
                                 linetype = "42", linewidth = lw * 0.8, colour = tok$concb)
   }
-  if (prim && !is.null(t) && nrow(t)) g <- g +
-    ggplot2::annotate("text", x = t$ve, y = (t$height + t$b1) * scale, label = t$peak, vjust = -0.6,
-                      size = pt / ggplot2::.pt, fontface = "bold")
-  if (prim && isTRUE(input$c_frac) && !is.null(fr) && nrow(fr)) {
-    tick <- 0.025 * ys
-    g <- g + ggplot2::annotate("segment", x = fr$volume, xend = fr$volume, y = yl[1] - tick, yend = yl[1],
+  for (i in which(lengths(lab_lines) > 0)) {
+    # Same text as on screen, in a box on a stem. A box near the panel edge
+    # slides inwards so it isn't cut off; the stem stays on the peak.
+    l <- lab_lines[[i]]; y0 <- max(t$height[i] + t$b1[i], 0) * scale
+    chars <- max(nchar(gsub('"|bold\\(|\\)', "", gsub("~~", "  ", l, fixed = TRUE))))
+    half <- (chars * 0.55 * pt_mm / 2 + 0.4 * pt_mm) * diff(xr) / max(20, w_mm - 22)
+    lx <- min(max(t$ve[i], xr[1] + half), xr[2] - half)
+    g <- g + ggplot2::annotation_custom(.akta_stem_grob(stem_mm), xmin = t$ve[i], xmax = t$ve[i], ymin = y0, ymax = y0) +
+      ggplot2::annotation_custom(.akta_label_grob(l, pt, stem_mm), xmin = lx, xmax = lx, ymin = y0, ymax = y0)
+  }
+  if (has_fr) {
+    g <- g + ggplot2::annotate("segment", x = fr_in$volume, xend = fr_in$volume, y = yl[1] - 1.2 * u, yend = yl[1],
                                linewidth = 0.25, colour = "grey30")
     if (isTRUE(input$frac_labels)) {
-      stp <- max(1L, ceiling(nrow(fr) / 24)); keep <- seq(1, nrow(fr), by = stp)
-      g <- g + ggplot2::annotate("text", x = fr$volume[keep], y = yl[1] - tick * 1.4, label = .akta_short_frac(fr$label[keep]),
-                                 angle = 90, hjust = 1, vjust = -0.2, size = pt / ggplot2::.pt * 0.75, colour = "grey25")
+      # Each label sits in the middle of its own fraction (tick to next tick).
+      nxt <- c(fr$volume[-1], fr$volume[nrow(fr)] + if (nrow(fr) > 1) mean(diff(fr$volume)) else 1)
+      mid <- (fr$volume + nxt)[inx(fr$volume)] / 2
+      keep <- mid <= xr[2]                                  # a fraction running off the end has no room
+      g <- g + ggplot2::annotate("text", x = mid[keep], y = yl[1] - 1.8 * u, label = .akta_short_frac(fr_in$label[keep]),
+                                 angle = 90, hjust = 1, vjust = 0.5, size = txt / ggplot2::.pt, colour = "grey20",
+                                 fontface = ifelse(fr_in$label[keep] %in% lit, "bold", "plain"))
     }
   }
-  g + ggplot2::scale_y_continuous(sec.axis = sec, expand = ggplot2::expansion(mult = c(0.12, 0.08))) +
-    ggplot2::scale_x_continuous(expand = ggplot2::expansion(mult = 0.01)) +
-    ggplot2::coord_cartesian(xlim = xr, clip = "off") +
+  g + ggplot2::scale_y_continuous(sec.axis = sec, expand = ggplot2::expansion(mult = c(mb, mt))) +
+    ggplot2::scale_x_continuous(expand = ggplot2::expansion(mult = 0)) +
+    ggplot2::coord_cartesian(xlim = xr, ylim = yl, clip = "on") +
     ggplot2::labs(x = "Volume (mL)", y = if (norm) "UV 280 nm (% of run maximum)" else "UV 280 nm (mAU)") +
-    theme_cg_figure(pt) + ggplot2::theme(legend.position = if (length(vis) > 1) "top" else "none")
+    theme_cg_figure(pt) + ggplot2::theme(legend.position = if (length(vis) > 1) "top" else "none",
+      # Room for the last x tick label, which sits on the panel edge.
+      plot.margin = ggplot2::margin(4, if (inherits(sec, "waiver")) 3 * pt else 6, 4, 4))
 }

@@ -18,3 +18,16 @@ window.cgCopy = function (btn) {
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
   else fallback();
 };
+
+// Shiny doesn't notice a <details> opening, so outputs inside a settings group
+// that starts closed would stay empty. Tell it.
+document.addEventListener('toggle', function (e) {
+  if (e.target.tagName === 'DETAILS' && window.jQuery) $(e.target).trigger(e.target.open ? 'shown' : 'hidden');
+}, true);
+
+// Bootstrap leaves a navbar menu open when one of its tools is opened from
+// somewhere else (the start page), covering the tool's toolbar. Close it.
+$(document).on('shown.bs.tab', function (e) {
+  var m = $(e.target).closest('.navbar .dropdown-menu');
+  if (m.length) setTimeout(function () { m.removeClass('show').siblings('.dropdown-toggle').removeClass('show').attr('aria-expanded', 'false'); }, 0);
+});

@@ -1,5 +1,5 @@
 ################################################################################
-#  utils_cpm.R  --  shared "load window" for the three CPM tools
+#  utils_cpm.R  --  "load window" helpers for CPM Peak
 ################################################################################
 #
 #  Lets the user restrict which temperatures are read from a file, e.g. only
@@ -18,7 +18,7 @@
 #  view, so changing it is instant and needs no re-upload, and the sample
 #  lists (which do not depend on temperature) are never rebuilt.
 #
-#  Used by mod_cpm.R, mod_cpm_qc.R and mod_cpm_contour.R. Sourced from
+#  Used by mod_cpm.R. Sourced from
 #  global.R immediately after utils_theme.R.
 #
 ################################################################################

@@ -50,6 +50,15 @@ cg_brand <- function() {
     "Crichton Group Analysis Suite")
 }
 
+# Address of a file in www/ with a stamp of its contents, e.g.
+# "suite.css?v=1a2b3c4d". Browsers keep stylesheets and scripts for hours; the
+# stamp changes when the file does, so an update never runs with an old copy.
+cg_asset <- function(file) {
+  base <- if (exists("app_dir", envir = globalenv())) get("app_dir", envir = globalenv()) else getwd()
+  p <- file.path(c(base, getwd()), "www", file); p <- p[file.exists(p)][1]
+  if (is.na(p)) file else paste0(file, "?v=", substr(unname(tools::md5sum(p)), 1, 8))
+}
+
 # Tools not yet moved to the new layout keep their old look inside this box.
 legacy_panel <- function(...) shiny::div(class = "legacy-tool", ...)
 
@@ -99,23 +108,29 @@ CG_EXPORT_PRESETS <- list(
   custom = list(label = "Custom size", w = 160, h = 90)
 )
 
-export_modal <- function(ns, title = "Export figure", show_range = TRUE) {
+# `show_size = FALSE`: the tool sets the figure's size and text itself.
+# `extra`: more fields, after the resolution. `size`: c(width, height) in mm to
+# start from, instead of the two-column preset.
+export_modal <- function(ns, title = "Export figure", show_range = TRUE, show_size = TRUE, extra = NULL, size = NULL,
+                         range_choices = c("Current zoom" = "view", "Whole run" = "full"),
+                         hint = "Figures are drawn white with black axes, the same layout as on screen.") {
   ch <- stats::setNames(names(CG_EXPORT_PRESETS), vapply(CG_EXPORT_PRESETS, `[[`, "", "label"))
   shiny::modalDialog(title = title, easyClose = TRUE, size = "m",
     shiny::div(class = "pp",
-      pp_fld("Size", shiny::selectInput(ns("exp_preset"), NULL, ch, selected = "col2", width = "220px", selectize = FALSE)),
-      pp_fld("Width (mm)", shiny::numericInput(ns("exp_w"), NULL, 180, min = 40, max = 600, step = 5)),
-      pp_fld("Height (mm)", shiny::numericInput(ns("exp_h"), NULL, 100, min = 30, max = 600, step = 5)),
+      if (isTRUE(show_size)) shiny::tagList(
+        pp_fld("Size", shiny::selectInput(ns("exp_preset"), NULL, ch, selected = if (is.null(size)) "col2" else "custom", width = "220px", selectize = FALSE)),
+        pp_fld("Width (mm)", shiny::numericInput(ns("exp_w"), NULL, if (is.null(size)) 180 else size[1], min = 40, max = 600, step = 5)),
+        pp_fld("Height (mm)", shiny::numericInput(ns("exp_h"), NULL, if (is.null(size)) 100 else size[2], min = 30, max = 600, step = 5))),
       pp_fld("Format", shiny::selectInput(ns("exp_fmt"), NULL,
         c("TIFF (LZW)" = "tiff", "PNG" = "png", "PDF (vector)" = "pdf", "SVG (vector)" = "svg"),
         selected = "tiff", width = "220px", selectize = FALSE)),
       pp_fld("Resolution", shiny::selectInput(ns("exp_dpi"), NULL, c("300 dpi" = 300, "600 dpi" = 600),
         selected = 600, width = "220px", selectize = FALSE)),
-      pp_fld("Text size (pt)", shiny::numericInput(ns("exp_pt"), NULL, 8, min = 6, max = 24, step = 1)),
+      extra,
+      if (isTRUE(show_size)) pp_fld("Text size (pt)", shiny::numericInput(ns("exp_pt"), NULL, 8, min = 6, max = 24, step = 1)),
       if (isTRUE(show_range)) pp_fld("Range", shiny::selectInput(ns("exp_range"), NULL,
-        c("Current zoom" = "view", "Whole run" = "full"), width = "220px", selectize = FALSE)),
-      shiny::div(class = "hint", style = "margin-top:.4rem",
-        "Figures are drawn white with black axes, the same layout as on screen.")),
+        range_choices, width = "220px", selectize = FALSE)),
+      shiny::div(class = "hint", style = "margin-top:.4rem", hint)),
     footer = shiny::tagList(shiny::modalButton("Cancel"),
       shiny::downloadButton(ns("exp_go"), "Export", class = "cg-btn primary")))
 }

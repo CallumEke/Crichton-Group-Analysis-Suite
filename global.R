@@ -26,8 +26,8 @@ required <- c(
   "tools",
   # Export bundle + Excel + image handling
   "zip", "openxlsx", "magick",
-  # Interactive tables (Gel: Analysis), redesigned workspaces
-  "DT", "plotly", "reactable", "svglite"
+  # Interactive plots and tables, SVG export
+  "plotly", "reactable", "svglite"
 )
 
 # Null-default operator. Defined FIRST: it is used immediately below, and base
@@ -121,8 +121,7 @@ for (f in c("softmax_bca_improved.R",
 }
 
 # -- Modules ------------------------------------------------------------------
-for (m in c("mod_home", "ws_akta", "mod_bca", "mod_cpm", "mod_cpm_deconv", "mod_gel",
-            "mod_gel_analysis",
-            "mod_cpm_qc", "mod_cpm_contour", "mod_ucp1", "mod_uvvis")) {
+for (m in c("mod_home", "ws_akta", "ws_bca", "ws_a280", "ws_quant", "gel_figure", "gel_image", "gel_find", "gel_measure", "ws_gel", "mod_cpm", "cpm_runs", "melt_fit", "ws_qc", "ws_contour", "ws_deconv",
+            "ws_measure", "ws_mw", "ws_dens", "mod_ucp1")) {
   source(file.path(app_dir, "R", paste0(m, ".R")))
 }
