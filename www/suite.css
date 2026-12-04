@@ -139,6 +139,7 @@ body { background: var(--cg-canvas); color: var(--cg-ink); font-family: var(--cg
 .nv-note { padding: 0.2rem 0.75rem 0.6rem; font-size: 11.5px; color: var(--cg-ink-3); }
 .tag-example { font: 600 9.5px/1 var(--cg-font-mono); letter-spacing: 0.08em; color: var(--cg-tag-ink); background: var(--cg-tag-bg);
   padding: 3px 5px; border-radius: 2px; flex: none; }
+.tag-example.lig { color: var(--cg-accent); background: var(--cg-accent-soft); }
 
 /* ---- Properties --------------------------------------------------------------- */
 .pp details { border-bottom: 1px solid var(--cg-line); }
@@ -396,6 +397,16 @@ button.well:focus-visible { outline: 2px solid var(--cg-accent); outline-offset:
 .ct-area { height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .ct-plot { flex: 1; min-height: 0; padding: 0.3rem 0.5rem 0; }
 .ct-plot.scroll { overflow-y: auto; }
+.ct-nh { font-size: 11px; font-weight: 600; color: var(--cg-ink-3); padding: 0.3rem 0 0.15rem; }
+.ct-nm { display: flex; align-items: center; gap: 0.3rem; padding: 1px 0; }
+.ct-nm input[type=checkbox] { margin: 0; flex: none; accent-color: var(--cg-accent); }
+.ct-nm input[type=text] { flex: 1 1 0; width: 0 !important; min-width: 0; height: 24px; border: 1px solid var(--cg-line); border-radius: 3px; background: var(--cg-surface); color: var(--cg-ink); font: 12px var(--cg-font-mono); padding: 0 0.35rem; }
+.ct-nm input[type=text]:focus { border-color: var(--cg-accent); outline: none; }
+.ct-nm.off input[type=text] { color: var(--cg-ink-3); }
+.ct-nm .n { width: 22px; text-align: right; font: 11px var(--cg-font-mono); color: var(--cg-ink-3); flex: none; }
+.ct-nm button { width: 22px; height: 24px; padding: 0; border: 1px solid var(--cg-line); border-radius: 3px; background: var(--cg-surface); color: var(--cg-ink-2); font-size: 12px; line-height: 1; flex: none; }
+.ct-nm button:hover:not(:disabled) { border-color: var(--cg-accent); color: var(--cg-accent); }
+.ct-nm button:disabled { opacity: 0.35; }
 
 /* ---- Gel measuring: MW estimation and Densitometry (R/ws_measure.R) ---- */
 .gm-area { height: 100%; min-height: 0; display: flex; flex-direction: column; }

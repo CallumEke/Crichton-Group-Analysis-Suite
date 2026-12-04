@@ -21,6 +21,35 @@ cpm_squash <- function(s) { s <- trimws(gsub("[[:space:]]+", " ", s)); s[is.na(s
 # A long name with its middle left out: the end often says which repeat it is.
 cpm_short <- function(s, n) ifelse(nchar(s) <= n, s, paste0(substr(s, 1, ceiling((n - 1) / 2)), "…", substring(s, nchar(s) - floor((n - 1) / 2) + 1)))
 
+# ---- One thing, several spellings --------------------------------------------------------
+# "NB65_HsUCP1", "NB65 HsUCP1" and "nb-65 hsucp1" are the same sample. Capitals, spaces,
+# underscores and hyphens don't count when names are compared; amounts, and the plus and
+# minus of "+TOCL" and "-TOCL", do. When a run is opened its names take the spelling
+# already in use (cpm_unify), so everything after that can compare them as they are.
+cpm_clean <- function(s) cpm_squash(gsub("_", " ", s))
+.cpm_signs <- function(s) gsub("(^| )[-–−] ?(?=[^ ])", "\\1\u0002", gsub(" ?\\+ ?", "\u0001", cpm_clean(s)), perl = TRUE)
+cpm_key <- function(s) gsub("[ –−-]+", "", gsub("[µμ]", "u", tolower(.cpm_signs(s))))
+# A condition's key also ignores the order of what was added and how the amount is written
+# (0.1 µM or 100 nM).
+cpm_cond_key <- function(cond) vapply(cond, function(x) { a <- cpm_additives(x); if (!nrow(a)) return(cpm_key(x)); paste(sort(paste0(cpm_key(a$name), "@", ifelse(is.finite(a$um), signif(a$um, 4), ""))), collapse = "+") }, "", USE.NAMES = FALSE)
+# Finds a name in a cleaned label, however it is spelled. Short names only as whole words:
+# not the M of "uM".
+.cpm_rx <- function(name, whole = nchar(name) <= 3) {
+  ch <- strsplit(gsub("[ –−-]+", "", .cpm_signs(name)), "")[[1]]; if (!length(ch)) return("(?!)")
+  rx <- ifelse(ch == "\u0001", " ?\\+ ?", ifelse(ch == "\u0002", "(?:^| )[-–−] ?", ifelse(grepl("[[:punct:]]", ch), paste0("\\", ch), ch))); al <- !ch %in% c("\u0001", "\u0002"); gap <- c(al[-1] & al[-length(al)], FALSE)
+  b <- if (whole) c("(?<![A-Za-z0-9])", "(?![A-Za-z0-9])") else c(if (grepl("[0-9]", ch[1])) "(?<![0-9])" else "", if (grepl("[0-9]", ch[length(ch)])) "(?![0-9])" else "")
+  if (!al[1]) b[1] <- ""; paste0(b[1], paste0(rx, ifelse(gap, "[ -]?", ""), collapse = ""), b[2])
+}
+cpm_has <- function(name, labels) grepl(.cpm_rx(name), cpm_clean(labels), ignore.case = TRUE, perl = TRUE)
+# Gives a run's names the spelling in use. r: cpm_roles(); S: the samples open already.
+cpm_unify <- function(r, S = list()) {
+  first <- function(v, known, key) { u <- unique(c(known, v)); u <- u[nzchar(u)]; if (!length(u)) return(v); k <- match(key(v), key(u)); ifelse(is.na(k) | !nzchar(v), v, u[k]) }
+  r$prot <- first(r$prot, vapply(S, `[[`, "", "prot"), cpm_key); w <- which(r$role == "sample" & !r$blank); if (!length(w)) return(r)
+  old <- unique(vapply(Filter(function(s) s$role == "sample", S), `[[`, "", "cond")); lig <- unique(unlist(lapply(c(old, r$cond[w]), function(x) cpm_additives(x)$name)))
+  r$cond[w] <- vapply(r$cond[w], function(x) { for (n in cpm_additives(x)$name) { to <- lig[match(cpm_key(n), cpm_key(lig))]; if (!is.na(to) && to != n) x <- sub(n, to, x, fixed = TRUE) }; x }, "")
+  r$cond[w] <- first(r$cond[w], old, cpm_cond_key); r
+}
+
 # ---- Reading files -----------------------------------------------------------------
 # -> list of runs: list(name, T, Y (dF/dT, readings x samples), Tr, raw (or NULL),
 #    th (the run's peak threshold, or NA), labels)
@@ -55,7 +84,7 @@ cpm_read_file <- function(path, name) {
 # Additions that belong to the protein itself, not a ligand.
 .CPM_PREP <- "^([0-9.]+ ?[%a-zµ]* ?)?(TOCL|CL|cardiolipin|L?MNG|DDM|GDN|lipid)"
 cpm_is_std <- function(n) {
-  vapply(n, function(s) {
+  vapply(cpm_clean(n), function(s) {
     if (!grepl(.CPM_STD, s, ignore.case = TRUE, perl = TRUE)) return(FALSE)
     add <- trimws(strsplit(s, "+", fixed = TRUE)[[1]][-1])
     all(grepl(.CPM_PREP, add, ignore.case = TRUE))
@@ -68,8 +97,8 @@ cpm_protein <- function(std) {
 # The condition, always written one way: "HsUCP1 + 1mM GDP" -> "+ 1 mM GDP",
 # "+OA 50uM" -> "+ 50 µM OA".
 cpm_condition <- function(n, protein) {
-  s <- if (nchar(protein) > 3) gsub(protein, " ", n, fixed = TRUE) else n
-  for (w in strsplit(protein, " ")[[1]]) if (nzchar(w)) s <- gsub(paste0("(?<![A-Za-z0-9])\\Q", w, "\\E(?![A-Za-z0-9])"), " ", s, perl = TRUE)   # whole words: not the M of "uM"
+  s <- cpm_clean(n); if (nchar(protein) > 3) s <- gsub(.cpm_rx(protein), " ", s, ignore.case = TRUE, perl = TRUE)
+  for (w in strsplit(protein, " ")[[1]]) if (nzchar(w)) s <- gsub(.cpm_rx(w, TRUE), " ", s, ignore.case = TRUE, perl = TRUE)
   p <- vapply(strsplit(cpm_squash(s), "+", fixed = TRUE)[[1]], function(x) {
     x <- gsub("([0-9.]+) ?([munpµμ])[Mm]\\b", "\\1 \\2M", x, perl = TRUE); x <- gsub(" [uμ]M", " µM", x)
     cpm_squash(sub("^([^0-9]+) ([0-9.]+ [mnµp]M)$", "\\2 \\1", cpm_squash(x)))
@@ -77,35 +106,56 @@ cpm_condition <- function(n, protein) {
   p <- p[nzchar(p) & !grepl("^[-_. ]+$", p)]
   if (length(p)) paste("+", paste(p, collapse = " + ")) else n
 }
+cpm_is_blank <- function(labels) !nzchar(labels) | grepl("^(blank|buffer|water|empty|ntc|no protein)\\b", labels, ignore.case = TRUE)
 # Roles for one run: role, protein and condition for every sample.
 cpm_roles <- function(labels) {
-  n <- length(labels)
-  blank <- !nzchar(labels) | grepl("^(blank|buffer|water|empty|ntc|no protein)\\b", labels, ignore.case = TRUE)
+  labels <- cpm_clean(labels); low <- tolower(labels); n <- length(labels); blank <- cpm_is_blank(labels)
   std <- cpm_is_std(labels) & !blank
   if (!any(std) && any(!blank)) {      # no name says "standard": the one other names build on, else the first
-    i <- which(!blank); k <- vapply(i, function(j) sum(startsWith(labels[setdiff(i, j)], labels[j])), 0L)
+    i <- which(!blank); k <- vapply(i, function(j) sum(startsWith(low[setdiff(i, j)], low[j])), 0L)
     std[i[if (max(k) > 0) which.max(k) else 1L]] <- TRUE
   }
-  w <- which(std); prot <- rep("", n); if (length(w)) prot[w] <- cpm_protein(labels[w])
+  w <- which(std); prot <- rep("", n); if (length(w)) { p <- cpm_protein(labels[w]); prot[w] <- p[match(cpm_key(p), cpm_key(p))] }
   for (j in which(!std)) if (length(w)) {
-    named <- w[vapply(w, function(k) prot[k] != "Protein" && grepl(prot[k], labels[j], fixed = TRUE), TRUE)]
+    named <- w[vapply(w, function(k) prot[k] != "Protein" && cpm_has(prot[k], labels[j]), TRUE)]
     if (length(named)) { b <- named[nchar(prot[named]) == max(nchar(prot[named]))]; prot[j] <- prot[b[which.min(abs(b - j))]] }
     else { before <- w[w < j]; prot[j] <- prot[if (length(before)) max(before) else min(w)] }
   }
   cond <- vapply(seq_len(n), function(j) if (std[j]) "Standard" else cpm_condition(labels[j], prot[j]), "")
-  # A sample that leaves out the protein when the others name it is ligand on its own.
-  smp <- which(!std & !blank); has <- vapply(smp, function(j) grepl(prot[j], labels[j], fixed = TRUE), TRUE)
-  lig <- rep(FALSE, n); if (length(smp) > 2 && mean(has) >= 0.5) lig[smp[!has & !grepl("^\\+", labels[smp])]] <- TRUE
+  # A sample that leaves out the protein when the others name it is ligand on its own. Not
+  # "AT +WRK" beside "WT +GDP": that is a protein's name mistyped.
+  smp <- which(!std & !blank); has <- vapply(smp, function(j) cpm_has(prot[j], labels[j]), TRUE)
+  lig <- rep(FALSE, n); if (length(smp) > 2 && mean(has) >= 0.5) lig[smp[!has & (!grepl("+", labels[smp], fixed = TRUE) | grepl("^[^+]*[0-9.] ?[munpµμ]?[Mm]\\b", labels[smp], perl = TRUE))]] <- TRUE
   data.frame(role = ifelse(std, "std", ifelse(lig, "lig", "sample")), prot = prot, cond = ifelse(lig, labels, cond),
              blank = blank, stringsAsFactors = FALSE)
 }
+# ---- Runs of the ligand on its own ---------------------------------------------------
+# A nanobody is often melted in a run of its own, where no well has the protein.
+.CPM_PROT <- "(UCP|\\b(ANT|AAC|SLC)[0-9]|protein|carrier)"
+.cpm_names_protein <- function(labels, prots = character(0)) grepl(.CPM_PROT, cpm_clean(labels), ignore.case = TRUE, perl = TRUE) |
+  vapply(labels, function(s) any(vapply(prots[nchar(prots) > 1], cpm_has, TRUE, labels = s)), TRUE, USE.NAMES = FALSE)
+# Is a name only a ligand and its amount: "10uM NB65", "0.1 uM NB71 + 12MNG"?
+cpm_is_lig <- function(labels, prots = character(0)) !.cpm_names_protein(labels, prots) & vapply(cpm_clean(labels), function(s) {
+  p <- cpm_squash(strsplit(s, "+", fixed = TRUE)[[1]]); p <- p[nzchar(p)]
+  length(p) > 0 && !grepl(.CPM_STD, s, ignore.case = TRUE, perl = TRUE) && grepl("[0-9.]+ ?[munpµμ]?[Mm]\\b", p[1], perl = TRUE) && all(grepl(.CPM_PREP, p[-1], ignore.case = TRUE))
+}, TRUE, USE.NAMES = FALSE)
+cpm_only_lig <- function(labels, prots = character(0)) { b <- cpm_is_blank(labels); any(!b) && all(cpm_is_lig(labels[!b], prots)) }
+# Roles for a file opened as the ligand alone. `use` is FALSE for wells that have the
+# protein as well. NULL if all of them do.
+cpm_lig_roles <- function(labels, prots = character(0)) {
+  b <- cpm_is_blank(labels); lig <- cpm_is_lig(labels, prots) & !b
+  if (!any(lig)) lig <- !b & !.cpm_names_protein(labels, prots) & !grepl("\\b(standard|std|apo)\\b", cpm_clean(labels), ignore.case = TRUE)     # "NB65", with no amount
+  if (!any(lig)) return(NULL)
+  r <- cpm_roles(ifelse(lig, "", labels)); r$role[lig] <- "lig"; r$prot[lig] <- ""; r$cond[lig] <- labels[lig]; r$blank <- b; r$use <- lig; r
+}
+
 # The ligand's name without its concentration: "+ 10 µM NB65" -> "NB65".
 cpm_ligand <- function(s) cpm_squash(gsub("[0-9.]+ ?[munpµμ][Mm]\\b|\\+", " ", s, perl = TRUE))
 
 # What was added, piece by piece: "+ 0.1 µM NB65 + 1 mM GDP" -> name and
 # concentration in µM (NA when the name gives none).
 cpm_additives <- function(cond) {
-  p <- cpm_squash(strsplit(sub("^\\+", "", cond), "+", fixed = TRUE)[[1]]); p <- p[nzchar(p)]; none <- data.frame(name = character(0), um = numeric(0))
+  cond <- cpm_clean(cond); p <- cpm_squash(strsplit(sub("^\\+", "", cond), "+", fixed = TRUE)[[1]]); p <- p[nzchar(p)]; none <- data.frame(name = character(0), um = numeric(0))
   if (!length(p) || identical(cond, "Standard")) return(none)
   rx <- "([0-9.]+) ?([munpµμ]?)[Mm]\\b"
   q <- do.call(rbind, lapply(p, function(x) {
@@ -161,10 +211,12 @@ cpm_threshold <- function(run, cols = seq_len(ncol(run$Y))) {
 # check     function(run) -> a message if this workspace can't use the run
 # opened    function(replaced_example) called after your own files are opened
 # share     the app's registry of open runs (reactiveValues), or NULL
-cpm_store <- function(input, session, key, label, example, extra = list(), check = function(run) NULL, opened = function(replaced) NULL, share = NULL) {
-  runs <- shiny::reactiveVal(list())     # id -> list(id, name, file, example, g, T, Y, Tr, raw, th)
+# ligands   TRUE if it can also open runs of the ligand on its own (input$lig_file)
+cpm_store <- function(input, session, key, label, example, extra = list(), check = function(run) NULL, opened = function(replaced) NULL, share = NULL, ligands = FALSE) {
+  runs <- shiny::reactiveVal(list())     # id -> list(id, name, file, example, lig (the ligand on its own), g, T, Y, Tr, raw, th)
   smp  <- shiny::reactiveVal(list())     # id -> list(id, run, col, name, role, prot, cond, on, flag, ...extra)
   sel  <- shiny::reactiveVal(NULL)
+  lig_new <- shiny::reactiveVal(NULL)    # the ids of the ligand-only runs opened last
   made <- 0L                             # runs opened so far; ids are never reused
   is_example <- function() any(vapply(runs(), function(r) isTRUE(r$example), TRUE))
 
@@ -174,32 +226,37 @@ cpm_store <- function(input, session, key, label, example, extra = list(), check
     else if (nzchar(label) && blank) "Blank"
     else if ((!is.null(raw) && diff(range(raw, na.rm = TRUE)) < 1.5) || max(y) - stats::median(y) < 0.05) "No signal" else ""
   }
+  proteins <- function() unique(vapply(Filter(function(s) s$role == "std", smp()), `[[`, "", "prot"))
   # Add runs (as cpm_read_file gives them). Returns the sample to show, or NULL.
-  put <- function(rs, file, is_ex = FALSE) {
-    R <- runs(); S <- smp(); first <- any_on <- NULL
+  put <- function(rs, file, is_ex = FALSE, as_lig = FALSE) {
+    R <- runs(); S <- smp(); first <- any_on <- NULL; known <- proteins()
     for (r in rs) {
       msg <- check(r); if (!is.null(msg)) { shiny::showNotification(paste0(r$name, ": ", msg), type = "error", duration = 10); next }
-      made <<- made + 1L; id <- paste0("r", made); roles <- cpm_roles(r$labels)
-      R[[id]] <- c(list(id = id, file = file, example = is_ex, g = tryCatch(melt_grid(r$T), error = function(e) NULL)), r[c("name", "T", "Y", "Tr", "raw", "th")])
+      lg <- as_lig || (ligands && cpm_only_lig(r$labels, known)); roles <- if (lg) cpm_lig_roles(r$labels, known) else cpm_roles(r$labels)
+      if (is.null(roles)) { shiny::showNotification(paste0(r$name, ": every sample in it has the protein, so none is the ligand on its own. Use Open… for it."), type = "error", duration = 10); next }
+      roles <- cpm_unify(roles, S); made <<- made + 1L; id <- paste0("r", made)
+      R[[id]] <- c(list(id = id, file = file, example = is_ex, lig = lg, g = tryCatch(melt_grid(r$T), error = function(e) NULL)), r[c("name", "T", "Y", "Tr", "raw", "th")])
       for (j in seq_along(r$labels)) {
         flag <- flag_of(r$Y[, j], if (!is.null(r$raw)) r$raw[, j], r$labels[j], roles$blank[j])
         if (!nzchar(r$labels[j]) && nzchar(flag)) next                         # an unused position
         sid <- sprintf("%ss%d", id, j)
         S[[sid]] <- c(list(id = sid, run = id, col = j, name = if (nzchar(r$labels[j])) r$labels[j] else sprintf("Sample %d", j),
-                           role = roles$role[j], prot = roles$prot[j], cond = roles$cond[j], on = !nzchar(flag), flag = flag), extra)
-        if (!nzchar(flag)) { if (is.null(any_on)) any_on <- sid; if (is.null(first) && roles$role[j] == "sample") first <- sid }
+                           role = roles$role[j], prot = roles$prot[j], cond = roles$cond[j], on = !nzchar(flag) && (!lg || roles$use[j]), flag = flag), extra)
+        if (S[[sid]]$on) { if (is.null(any_on)) any_on <- sid; if (is.null(first) && roles$role[j] == "sample") first <- sid }
       }
     }
     runs(R); smp(S); first %||% any_on
   }
-  add_file <- function(path, name, is_ex = FALSE) {
+  read_file <- function(path, name) {
     rs <- tryCatch(cpm_read_file(path, name), error = function(e) e)
     if (inherits(rs, "error")) {
       shiny::showNotification(paste0("Couldn't open ", name, ": ", conditionMessage(rs)), type = "error", duration = 10); return(NULL)
     }
-    put(rs, name, is_ex)
+    rs
   }
+  add_file <- function(path, name, is_ex = FALSE) { rs <- read_file(path, name); if (!is.null(rs)) put(rs, name, is_ex) }
   reset <- function() { runs(list()); smp(list()); sel(NULL) }
+  drop_example <- function() { R <- Filter(function(r) !isTRUE(r$example), runs()); runs(R); smp(Filter(function(s) s$run %in% names(R), smp())); sel(NULL) }
   load_example <- function() {
     ex <- example()
     if (!length(ex)) { shiny::showNotification("The example file is missing from inst/examples.", type = "error"); return(invisible()) }
@@ -209,10 +266,20 @@ cpm_store <- function(input, session, key, label, example, extra = list(), check
   }
 
   shiny::observeEvent(input$file, {
-    was <- is_example(); if (was) reset()                                       # your own runs replace the example
-    first <- NULL; for (i in seq_len(nrow(input$file))) { f <- add_file(input$file$datapath[i], input$file$name[i]); if (is.null(first)) first <- f }
-    if (!is.null(first)) sel(first)
-    opened(was)
+    q <- input$file; rs <- lapply(seq_len(nrow(q)), function(i) read_file(q$datapath[i], q$name[i])); all_r <- do.call(c, rs); had <- names(runs())
+    only <- ligands && length(all_r) > 0 && all(vapply(all_r, function(r) cpm_only_lig(r$labels, proteins()), TRUE))     # nothing but ligand: it joins the titration that is open
+    was <- is_example() && !only; if (was) drop_example()                       # your own runs replace the example
+    first <- NULL; for (i in seq_along(rs)) if (!is.null(rs[[i]])) { f <- put(rs[[i]], q$name[i]); if (is.null(first)) first <- f }
+    if (!is.null(first) && (!only || is.null(sel()))) sel(first)
+    if (!only) opened(was)
+    new_ligands(had)
+  }, ignoreInit = TRUE)
+  new_ligands <- function(had) { l <- names(Filter(function(r) isTRUE(r$lig), runs()[setdiff(names(runs()), had)])); if (length(l)) lig_new(l) }
+  if (ligands) shiny::observeEvent(input$lig_file, {
+    q <- input$lig_file; had <- names(runs()); first <- NULL
+    for (i in seq_len(nrow(q))) { rs <- read_file(q$datapath[i], q$name[i]); if (!is.null(rs)) { f <- put(rs, q$name[i], as_lig = TRUE); if (is.null(first)) first <- f } }
+    if (!is.null(first) && is.null(sel())) sel(first)
+    new_ligands(had)
   }, ignoreInit = TRUE)
   shiny::observeEvent(input$load_example, load_example(), ignoreInit = TRUE)
   shiny::observeEvent(input$close_all, reset(), ignoreInit = TRUE)
@@ -254,24 +321,27 @@ cpm_store <- function(input, session, key, label, example, extra = list(), check
       if (!nzchar(v)) return()
       if (e$field == "prot" && x$role == "std") for (i in names(s)) if (s[[i]]$run == x$run && s[[i]]$prot == x$prot) s[[i]]$prot <- v    # its samples keep their standard
       x[[e$field]] <- v
+      if (e$field == "cond") { if ("lig" %in% names(x)) x$lig <- NA_character_; if ("um" %in% names(x)) x$um <- NA_real_ }       # a ligand or amount typed before no longer counts
       if (e$field == "role") x$cond <- if (v == "std") "Standard" else if (v == "lig") x$name
         else if (x$cond %in% c("Standard", x$name)) cpm_condition(x$name, x$prot) else x$cond
+      if (e$field %in% c("prot", "cond")) { key <- if (e$field == "prot") cpm_key else cpm_cond_key; for (i in names(s)) if (s[[i]]$role != "lig" && (e$field == "prot" || s[[i]]$role == "sample") && key(s[[i]][[e$field]]) == key(v)) s[[i]][[e$field]] <- v }     # one spelling of it everywhere
     } else { x <- more(x, e$field, v); if (is.null(x)) return() }
     s[[e$id]] <- x; smp(s)
   })
 
-  list(runs = runs, smp = smp, sel = sel, reset = reset, load_example = load_example, edits = edits, is_example = is_example,
+  list(runs = runs, smp = smp, sel = sel, reset = reset, load_example = load_example, edits = edits, is_example = is_example, lig_new = lig_new,
        active = shiny::reactive(Filter(function(s) isTRUE(s$on), smp())),
        others = shiny::reactive(if (is.null(share)) list() else { o <- shiny::reactiveValuesToList(share); Filter(Negate(is.null), o[setdiff(names(o), key)]) }))
 }
 
 # ---- The sample list -------------------------------------------------------------------
-cpm_nav_ui <- function(ns, note) shiny::tagList(
+# add: a further button under Open…
+cpm_nav_ui <- function(ns, note, add = NULL) shiny::tagList(
   shiny::div(style = "display:none", shiny::actionButton(ns("clear"), "Reset")),
   shiny::div(class = "nv-head", shiny::span("Runs"), shiny::span(shiny::textOutput(ns("n_runs"), inline = TRUE))),
   shiny::uiOutput(ns("sample_list")),
   shiny::div(class = "nv-open",
-    shiny::fileInput(ns("file"), NULL, accept = ".csv", multiple = TRUE, buttonLabel = "Open…", placeholder = "RotorGene CSV")),
+    shiny::fileInput(ns("file"), NULL, accept = ".csv", multiple = TRUE, buttonLabel = "Open…", placeholder = "RotorGene CSV")), add,
   shiny::div(class = "nv-links",
     shiny::tags$a(onclick = .js_event(ns("load_example"), "Math.random()"), "Load example"),
     shiny::tags$a(onclick = .js_event(ns("close_all"), "Math.random()"), "Close all")),
@@ -282,8 +352,8 @@ cpm_nav_ui <- function(ns, note) shiny::tagList(
 cpm_nav_list <- function(ns, runs, smp, sel, tag, colour = NULL) {
   if (!length(runs)) return(shiny::div(class = "nv-note", "No runs open."))
   shiny::tagList(lapply(unname(runs), function(r) shiny::tagList(
-    shiny::div(class = "nv-run", title = r$name, shiny::span(class = "nm", cpm_short(r$name, if (isTRUE(r$example)) 16 else 27)),
-      if (isTRUE(r$example)) shiny::span(class = "tag-example", "EXAMPLE"),
+    shiny::div(class = "nv-run", title = r$name, shiny::span(class = "nm", cpm_short(r$name, if (isTRUE(r$example)) 16 else if (isTRUE(r$lig)) 19 else 27)),
+      if (isTRUE(r$example)) shiny::span(class = "tag-example", "EXAMPLE") else if (isTRUE(r$lig)) shiny::span(class = "tag-example lig", title = "The ligand on its own", "LIGAND"),
       shiny::tags$button(type = "button", class = "nv-x", `aria-label` = paste("Close", r$name),
                          onclick = .js_event(ns("close_run"), sprintf("'%s'", r$id)), "×")),
     lapply(unname(Filter(function(s) s$run == r$id, smp)), function(s) shiny::div(
