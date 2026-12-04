@@ -1,5 +1,11 @@
 # Crichton Group Analysis Suite — Modular Refactor Guide
 
+> **Historical document.** The migration is complete: every tool listed
+> below as a skeleton is now a full module, and the cross-tool export
+> module (`mod_export.R`) was later removed in favour of per-tool
+> downloads. See README.md for the current layout. The module pattern
+> described here is still how new tools should be written.
+
 The original `app_v10l.R` is 7,452 lines in a single file. This refactor splits
 it into one file per tool, with a slim ~140-line `app.R` that only wires the
 pieces together. Behaviour is unchanged.
@@ -12,13 +18,16 @@ crichton-analysis-suite/
 ├── global.R                    # packages, analytic helpers, module sourcing
 ├── R/
 │   ├── utils_theme.R           # shared ggplot themes & UI primitives
+│   ├── utils_cpm.R             # CPM load-window helpers (shared by 3 tools)
 │   ├── mod_home.R              # landing tool gallery
 │   ├── mod_bca.R               # ✅ MIGRATED  (worked example)
 │   ├── mod_cpm.R               # ✅ MIGRATED  (worked example)
+│   ├── mod_cpm_deconv.R        # ✅ NEW  (CPM peak deconvolution)
 │   ├── mod_akta.R              # ⏳ skeleton
 │   ├── mod_cpm_qc.R            # ⏳ skeleton
 │   ├── mod_cpm_contour.R       # ⏳ skeleton
-│   ├── mod_gel.R               # ⏳ skeleton
+│   ├── mod_gel.R               # ✅ MIGRATED
+│   ├── mod_gel_analysis.R      # ✅ NEW  (MW estimation + densitometry)
 │   ├── mod_ucp1.R              # ⏳ skeleton
 │   └── mod_export.R            # cross-tool zip bundle
 ├── inst/analytics/             # unchanged — your original analytic helpers

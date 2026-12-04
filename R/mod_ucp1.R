@@ -747,7 +747,14 @@ ucp1_server <- function(id) {
       shiny::req(input$raw_files, !clearing())
       raw_data(NULL)
       tryCatch({
-        raw_data(.ucp1_combine_raw_files(input$raw_files))
+        combined <- .ucp1_combine_raw_files(input$raw_files)
+        raw_data(combined)
+        rn <- attr(combined, "renamed")
+        if (length(rn))
+          shiny::showNotification(paste(
+            "Some filenames end in the same sample name, so these columns use",
+            "the full filename instead:", paste(rn, collapse = ", ")),
+            type = "warning", duration = 12)
       }, error = function(e) raw_data(list(error = conditionMessage(e))))
     }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
@@ -1017,8 +1024,22 @@ ucp1_server <- function(id) {
     df <- df[df$Time >= 0.1 & df$Time <= 140.11, ]   # original hard cap
     fname_no_ext <- sub("\\.csv$", "", files$name[i], ignore.case = TRUE)
     parts <- strsplit(fname_no_ext, "_")[[1]]
-    list(name = parts[length(parts)], data = df)
+    list(name = parts[length(parts)], stem = fname_no_ext, data = df)
   })
+
+  # Column names must be unique. Two files ending in the same token (e.g.
+  # WT_GDP.csv and KO_GDP.csv) used to write to the same column, so the
+  # second silently replaced the first. Clashing files fall back to their
+  # full filename; anything still clashing gets a numeric suffix. "Time" is
+  # reserved for the first column.
+  col_names <- vapply(per_file, `[[`, "", "name")
+  clash     <- col_names %in% c("Time", col_names[duplicated(col_names)])
+  renamed   <- character(0)
+  if (any(clash)) {
+    col_names[clash] <- vapply(per_file[clash], `[[`, "", "stem")
+    col_names <- make.unique(c("Time", col_names), sep = "_")[-1]
+    renamed   <- col_names[clash]
+  }
 
   time_col <- per_file[[1]]$data$Time
   combined <- data.frame(Time = time_col)
@@ -1031,8 +1052,9 @@ ucp1_server <- function(id) {
       if (d_diff[idx] < 0.05)   # 50 ms tolerance, as in original
         matched[j] <- sample_df$Intensity[idx]
     }
-    combined[[ per_file[[i]]$name ]] <- matched
+    combined[[ col_names[i] ]] <- matched
   }
+  attr(combined, "renamed") <- renamed
   combined
 }
 
@@ -1291,8 +1313,12 @@ ucp1_server <- function(id) {
   openxlsx::writeData(wb, "Rates", "Sample",          startRow = 1, startCol = 1)
   openxlsx::writeData(wb, "Rates", "Date",            startRow = 2, startCol = 1)
   openxlsx::writeData(wb, "Rates", "Internal volume", startRow = 3, startCol = 1)
+  # Point at the cell the internal volume was actually written to above.
+  # This used to be hard-coded to O24, which is only right when exactly 6
+  # capacity plateaus are used - any other count left every rate below
+  # reading a label or an empty cell.
   openxlsx::writeFormula(wb, "Rates",
-                         "='Capacity calibration'!O24",
+                         sprintf("='Capacity calibration'!O%d", results_row),
                          startRow = 3, startCol = 2)
   openxlsx::writeData(wb, "Rates", "Assumed protein (\u00b5g)",
                       startRow = 4, startCol = 1)
@@ -1301,9 +1327,11 @@ ucp1_server <- function(id) {
   openxlsx::writeData(wb, "Rates", "Liposome additions", startRow = 6, startCol = 1)
 
   n_samples <- ncol(raw) - 1L
+  # Excel column letters; int2col() keeps going past Z (LETTERS stopped at Z = 26).
+  xl_col  <- openxlsx::int2col(seq_len(n_samples + 1L))
   for (i in seq_len(n_samples)) {
     col_num    <- i + 1L
-    col_letter <- LETTERS[col_num]
+    col_letter <- xl_col[col_num]
     openxlsx::writeFormula(wb, "Rates",
                            paste0("='Raw data'!", col_letter, "1"),
                            startRow = 6, startCol = col_num)
@@ -1313,34 +1341,34 @@ ucp1_server <- function(id) {
   openxlsx::writeData(wb, "Rates", "K",       startRow = 9,  startCol = 1)
   openxlsx::writeData(wb, "Rates", "Span",    startRow = 10, startCol = 1)
   for (i in seq_len(n_samples)) {
-    cn <- i + 1L; cl <- LETTERS[cn]
+    cn <- i + 1L; cl <- xl_col[cn]
     openxlsx::writeFormula(wb, "Rates",
                            paste0("=", cl, "8-", cl, "7"),
                            startRow = 10, startCol = cn)
   }
   openxlsx::writeData(wb, "Rates", "mM [H+]/s", startRow = 12, startCol = 1)
   for (i in seq_len(n_samples)) {
-    cn <- i + 1L; cl <- LETTERS[cn]
+    cn <- i + 1L; cl <- xl_col[cn]
     openxlsx::writeFormula(wb, "Rates",
                            paste0("=", cl, "9*", cl, "10"),
                            startRow = 12, startCol = cn)
   }
   openxlsx::writeData(wb, "Rates", "\u00b5mol H+/s", startRow = 13, startCol = 1)
   for (i in seq_len(n_samples)) {
-    cn <- i + 1L; cl <- LETTERS[cn]
+    cn <- i + 1L; cl <- xl_col[cn]
     openxlsx::writeFormula(wb, "Rates",
                            paste0("=", cl, "12*1000*($B$3/1000000)"),
                            startRow = 13, startCol = cn)
   }
   openxlsx::writeData(wb, "Rates", "\u00b5mol H+/min", startRow = 14, startCol = 1)
   for (i in seq_len(n_samples)) {
-    cn <- i + 1L; cl <- LETTERS[cn]
+    cn <- i + 1L; cl <- xl_col[cn]
     openxlsx::writeFormula(wb, "Rates", paste0("=", cl, "13*60"),
                            startRow = 14, startCol = cn)
   }
   openxlsx::writeData(wb, "Rates", "\u00b5mol H+/min/mg", startRow = 15, startCol = 1)
   for (i in seq_len(n_samples)) {
-    cn <- i + 1L; cl <- LETTERS[cn]
+    cn <- i + 1L; cl <- xl_col[cn]
     openxlsx::writeFormula(wb, "Rates",
                            paste0("=", cl, "14/($B$4/1000)"),
                            startRow = 15, startCol = cn)

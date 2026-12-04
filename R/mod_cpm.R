@@ -37,7 +37,8 @@ cpm_ui <- function(id) {
               shiny::fileInput(ns("file"), NULL, accept = ".csv",
                                buttonLabel = "Browse\u2026",
                                placeholder = "RotorGene Q CSV export"),
-              shiny::uiOutput(ns("file_status"))
+              shiny::uiOutput(ns("file_status")),
+              cpm_window_ui(ns)
             ),
 
             lab_card(
@@ -159,6 +160,7 @@ cpm_server <- function(id) {
     # ---- Clear button (still in DOM, fired by global navbar Clear) -----
     shiny::observeEvent(input$clear, {
       current_file(NULL); .clear_state()
+      for (id in c("win_on", "win_lo", "win_hi")) shinyjs::reset(id)
       tryCatch(.load_example_file(), error = function(e) NULL)
       shiny::showNotification("CPM data cleared", type = "message", duration = 2)
     })
@@ -234,10 +236,54 @@ cpm_server <- function(id) {
                   paste0("ID ", d$sample_ids[idx], ": ", d$sample_names[idx]))
     })
 
+    # ---- Load window -------------------------------------------------------
+    # cpm_data() keeps the full parsed file; cpm_view() is that file cropped
+    # to the user's temperature window (see R/utils_cpm.R). Everything that
+    # depends on temperature reads the view; the sample list reads the full
+    # file, so changing the window never resets the sample selection.
+    win_req <- cpm_window_input(input)
+
+    win_res <- shiny::reactive({
+      d <- cpm_data()
+      shiny::req(d, is.null(d$error))
+      cpm_window_resolve(d$temperature, win_req())
+    })
+
+    cpm_view <- shiny::reactive({
+      d <- cpm_data()
+      shiny::req(d)
+      if (!is.null(d$error)) return(d)
+      cpm_crop_rotorgene(d, win_res())
+    })
+
+    output$win_status <- shiny::renderUI({
+      r <- win_res()
+      ui <- cpm_window_status_ui(r)
+      # A manual integration range reaching outside the window is clipped to
+      # it by calculate_tm(); say so rather than leave the user wondering why
+      # the reported range is narrower than the one they typed.
+      if (identical(r$state, "ok") && identical(input$mode, "manual") &&
+          is.finite(input$tlow %||% NA) && is.finite(input$thigh %||% NA) &&
+          (input$tlow < r$lo || input$thigh > r$hi))
+        ui <- shiny::tagList(ui, shiny::div(
+          style = "color:#FFB84D;font-size:0.78rem;padding-top:0.3rem;",
+          sprintf("Integration range %g\u2013%g \u00b0C reaches outside the loaded data and will be clipped to it.",
+                  input$tlow, input$thigh)))
+      ui
+    })
+
+    # Re-run when the user changes the window, but only once results exist -
+    # the first run after an upload is handled by the auto-run below.
+    # Watches the user's inputs rather than win_res(), which also changes on
+    # every upload and would double-fire alongside the auto-run.
+    shiny::observeEvent(win_req(), {
+      if (!is.null(cpm_results())) .run_analysis()
+    }, ignoreInit = TRUE)
+
     # ---- Sample data extraction ------------------------------------------
     cpm_sample_data <- shiny::reactive({
-      shiny::req(cpm_data(), input$sample_id)
-      d   <- cpm_data()
+      shiny::req(cpm_view(), input$sample_id)
+      d   <- cpm_view()
       idx <- which(d$sample_ids == input$sample_id)
       shiny::req(length(idx) > 0)
       df  <- data.frame(Temperature = d$temperature, dFdT = d$data[, idx[1]])
@@ -292,8 +338,11 @@ cpm_server <- function(id) {
             )
           }
           shiny::incProgress(0.5, detail = "Rendering\u2026")
-          cpm_results(list(res = res, mode = input$mode, sample_name = sname))
-          bslib::nav_select(ns("tabs"), "\U0001f4c8  Results")
+          cpm_results(list(res = res, mode = input$mode, sample_name = sname,
+                           window = cpm_view()$window))
+          # Bare id: the module session namespaces it already, so ns("tabs")
+          # here would become "cpm-cpm-tabs" and silently never switch.
+          bslib::nav_select("tabs", "\U0001f4c8  Results")
         }, error = function(e) {
           shiny::showNotification(paste("Analysis error:", conditionMessage(e)),
                                   type = "error", duration = 12)
@@ -397,15 +446,22 @@ cpm_server <- function(id) {
       filename = function() ts_filename("CPM_results", "csv"),
       content  = function(file) {
         r <- cpm_results()
+        # data.frame, not cbind(): cbind() of plain values builds a character
+        # matrix, which wrote the date as seconds since 1970 (e.g.
+        # "1796119647.19") and quoted every number as text.
+        stamp <- format(Sys.time(), "%Y-%m-%d %H:%M:%S")
         df <- if (r$mode == "manual") {
-          cbind(Sample = r$sample_name, Mode = "Manual",
-                Tm_degC = r$res$tm, T_lower = r$res$T_lower, T_upper = r$res$T_upper,
-                Area = r$res$area, FWHM = r$res$fwhm, N_points = r$res$n_points,
-                Date = Sys.time())
+          data.frame(Sample = r$sample_name, Mode = "Manual",
+                     Tm_degC = r$res$tm, T_lower = r$res$T_lower, T_upper = r$res$T_upper,
+                     Area = r$res$area, FWHM = r$res$fwhm, N_points = r$res$n_points,
+                     Date = stamp, check.names = FALSE)
         } else {
-          cbind(Sample = r$sample_name, Mode = "Automatic",
-                r$res$summary, Date = Sys.time())
+          data.frame(Sample = r$sample_name, Mode = "Automatic",
+                     r$res$summary, Date = stamp, check.names = FALSE)
         }
+        w  <- r$window %||% c(NA_real_, NA_real_)
+        df$Load_window_lo <- w[[1]]
+        df$Load_window_hi <- w[[2]]
         utils::write.csv(df, file, row.names = FALSE)
       })
 
