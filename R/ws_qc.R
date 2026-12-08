@@ -16,7 +16,7 @@
 #  When a trace has several peaks the one that stands out most is used; another
 #  can be picked.
 #  This tool deliberately does nothing cleverer: for split or shouldered peaks use
-#  CPM Peak or Peak deconvolution.
+#  Peak averaging or Peak deconvolution.
 #
 ################################################################################
 

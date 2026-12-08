@@ -12,7 +12,7 @@
 #            CPM workspace can be passed to another.
 #  List      cpm_nav_ui(), cpm_nav_list(): the sample list on the left.
 #
-#  Used by R/ws_qc.R, R/ws_contour.R and R/ws_deconv.R.
+#  Used by R/ws_qc.R, R/ws_avg.R, R/ws_deconv.R and R/ws_contour.R.
 #
 ################################################################################
 
@@ -22,7 +22,7 @@ cpm_squash <- function(s) { s <- trimws(gsub("[[:space:]]+", " ", s)); s[is.na(s
 cpm_short <- function(s, n) ifelse(nchar(s) <= n, s, paste0(substr(s, 1, ceiling((n - 1) / 2)), "…", substring(s, nchar(s) - floor((n - 1) / 2) + 1)))
 
 # ---- One thing, several spellings --------------------------------------------------------
-# "NB65_HsUCP1", "NB65 HsUCP1" and "nb-65 hsucp1" are the same sample. Capitals, spaces,
+# "Ligand1_HsUCP1", "Ligand1 HsUCP1" and "ligand-1 hsucp1" are the same sample. Capitals, spaces,
 # underscores and hyphens don't count when names are compared; amounts, and the plus and
 # minus of "+TOCL" and "-TOCL", do. When a run is opened its names take the spelling
 # already in use (cpm_unify), so everything after that can compare them as they are.
@@ -134,7 +134,7 @@ cpm_roles <- function(labels) {
 .CPM_PROT <- "(UCP|\\b(ANT|AAC|SLC)[0-9]|protein|carrier)"
 .cpm_names_protein <- function(labels, prots = character(0)) grepl(.CPM_PROT, cpm_clean(labels), ignore.case = TRUE, perl = TRUE) |
   vapply(labels, function(s) any(vapply(prots[nchar(prots) > 1], cpm_has, TRUE, labels = s)), TRUE, USE.NAMES = FALSE)
-# Is a name only a ligand and its amount: "10uM NB65", "0.1 uM NB71 + 12MNG"?
+# Is a name only a ligand and its amount: "10uM Ligand", "0.1 uM Ligand2 + 12MNG"?
 cpm_is_lig <- function(labels, prots = character(0)) !.cpm_names_protein(labels, prots) & vapply(cpm_clean(labels), function(s) {
   p <- cpm_squash(strsplit(s, "+", fixed = TRUE)[[1]]); p <- p[nzchar(p)]
   length(p) > 0 && !grepl(.CPM_STD, s, ignore.case = TRUE, perl = TRUE) && grepl("[0-9.]+ ?[munpµμ]?[Mm]\\b", p[1], perl = TRUE) && all(grepl(.CPM_PREP, p[-1], ignore.case = TRUE))
@@ -144,15 +144,15 @@ cpm_only_lig <- function(labels, prots = character(0)) { b <- cpm_is_blank(label
 # protein as well. NULL if all of them do.
 cpm_lig_roles <- function(labels, prots = character(0)) {
   b <- cpm_is_blank(labels); lig <- cpm_is_lig(labels, prots) & !b
-  if (!any(lig)) lig <- !b & !.cpm_names_protein(labels, prots) & !grepl("\\b(standard|std|apo)\\b", cpm_clean(labels), ignore.case = TRUE)     # "NB65", with no amount
+  if (!any(lig)) lig <- !b & !.cpm_names_protein(labels, prots) & !grepl("\\b(standard|std|apo)\\b", cpm_clean(labels), ignore.case = TRUE)     # "Ligand", with no amount
   if (!any(lig)) return(NULL)
   r <- cpm_roles(ifelse(lig, "", labels)); r$role[lig] <- "lig"; r$prot[lig] <- ""; r$cond[lig] <- labels[lig]; r$blank <- b; r$use <- lig; r
 }
 
-# The ligand's name without its concentration: "+ 10 µM NB65" -> "NB65".
+# The ligand's name without its concentration: "+ 10 µM Ligand" -> "Ligand".
 cpm_ligand <- function(s) cpm_squash(gsub("[0-9.]+ ?[munpµμ][Mm]\\b|\\+", " ", s, perl = TRUE))
 
-# What was added, piece by piece: "+ 0.1 µM NB65 + 1 mM GDP" -> name and
+# What was added, piece by piece: "+ 0.1 µM Ligand + 1 mM GDP" -> name and
 # concentration in µM (NA when the name gives none).
 cpm_additives <- function(cond) {
   cond <- cpm_clean(cond); p <- cpm_squash(strsplit(sub("^\\+", "", cond), "+", fixed = TRUE)[[1]]); p <- p[nzchar(p)]; none <- data.frame(name = character(0), um = numeric(0))

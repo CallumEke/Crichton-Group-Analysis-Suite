@@ -61,7 +61,7 @@ CT_RULES <- c("Main peak" = "main", "Hottest large peak" = "hot", "Coolest large
 # "0.1 µM", "1 mM": the unit that reads best.
 .ct_conc <- function(um) vapply(um, function(v) if (!is.finite(v)) "" else if (v == 0) "0" else { u <- if (v >= 1e6) "M" else if (v >= 1000) "mM" else if (v < 0.01) "nM" else "µM"; paste(format(signif(v / CT_UNITS[[u]], 4), scientific = FALSE, drop0trailing = TRUE), u) }, "", USE.NAMES = FALSE)
 
-# How well a name fits the ligand: 2 the same, 1 with something added ("NB71 - 12MNG"), 0 another one.
+# How well a name fits the ligand: 2 the same, 1 with something added ("Ligand2 - 12MNG"), 0 another one.
 .ct_fit <- function(name, ligand) ifelse(cpm_key(name) == cpm_key(ligand), 2, ifelse(grepl(.cpm_rx(ligand, TRUE), cpm_clean(name), ignore.case = TRUE, perl = TRUE), 1, 0))
 # -> list of list(key, label, prot, ligand, others, members (id, um)), the fullest first.
 .ct_series <- function(S) {
@@ -191,11 +191,11 @@ contour_ws_server <- function(id, dark = shiny::reactive(FALSE), share = NULL) {
   shiny::moduleServer(id, function(input, output, session) {
     ns <- session$ns
     tm_file <- shiny::reactiveVal(NULL)          # a Tm table: list(name, um, V)
-    # The example's nanobody melts at 72 °C on its own, so its Tm is looked for below 66,
+    # The example's ligand melts at 72 °C on its own, so its Tm is looked for below 66,
     # and where the unshifted protein is still there the shifted peak is the one wanted.
     tm_rule <- function(rule, hi) { shiny::updateSelectInput(session, "rule", selected = rule); shiny::updateNumericInput(session, "tm_hi", value = hi); tm_file(NULL) }
     store <- cpm_store(input, session, "contour", "Titration contour", extra = list(tm = NA_real_, lig = NA_character_, um = NA_real_), share = share, ligands = TRUE,
-      example = function() Filter(Negate(is.null), lapply(1:3, function(k) { p <- cpm_example_path(sprintf("cpm_contour_rep%d.csv", k)); if (!is.null(p)) list(path = p, name = sprintf("NB65 repeat %d.csv", k)) })),
+      example = function() Filter(Negate(is.null), lapply(1:3, function(k) { p <- cpm_example_path(sprintf("cpm_contour_rep%d.csv", k)); if (!is.null(p)) list(path = p, name = sprintf("Ligand repeat %d.csv", k)) })),
       opened = function(replaced) {
         if (replaced) { tm_rule("main", ""); pan(pan0) } else tm_file(NULL)
         n <- length(found()$prot); if (n && (!length(series()) || (replaced && n >= 3))) shiny::updateSelectInput(session, "plot", selected = "panel") else if (replaced) shiny::updateSelectInput(session, "plot", selected = "tit")     # nothing titrated, or many proteins: a panel
@@ -326,7 +326,7 @@ contour_ws_server <- function(id, dark = shiny::reactive(FALSE), share = NULL) {
     })
     output$other_runs <- shiny::renderUI(cpm_other_runs(ns, store$others()))
     output$series_ui <- shiny::renderUI({
-      s <- series(); if (!length(s)) return(shiny::div(class = "hint note-w", if (length(active())) "No titration found. The names need an amount, such as “HsUCP1 + 0.5 uM NB65”, for at least two concentrations. You can also type the ligand and its amount for each sample below, or plot a panel instead." else "Open the runs of a titration."))
+      s <- series(); if (!length(s)) return(shiny::div(class = "hint note-w", if (length(active())) "No titration found. The names need an amount, such as “HsUCP1 + 0.5 uM GDP”, for at least two concentrations. You can also type the ligand and its amount for each sample below, or plot a panel instead." else "Open the runs of a titration."))
       ch <- stats::setNames(names(s), vapply(s, function(x) sprintf("%s (%d amounts)", x$label, x$n), "")); c0 <- shiny::isolate(cur())
       pp_fld("Shown", shiny::selectInput(ns("series"), NULL, ch, selected = c0$key, width = "190px", selectize = FALSE), wide = TRUE)
     })
@@ -371,7 +371,7 @@ contour_ws_server <- function(id, dark = shiny::reactive(FALSE), share = NULL) {
           if (!a$clear) shiny::div(class = "hint note-w", "No clear melt at this amount. Each column is scaled from 0 to 1, so here the background looks strong."))
       } else if (!is.null(w)) shiny::div(class = "hint note-w", sprintf("The ligand-only samples are %s, not %s. ", paste(w, collapse = ", "), if (length(c0$all)) paste(c0$all, collapse = " or ") else "a ligand shown here"),
           if (!nzchar(c0$ligand)) NULL else if (length(w) == 1) shiny::tags$a(href = "#", onclick = paste0(.js_event(ns("lig_same"), "Math.random()"), ";return false;"), sprintf("It is the same: use it as %s", c0$ligand)) else sprintf("If one of them is %s, select it and type that as its Ligand.", c0$ligand))
-      else shiny::div(class = "hint", "Melted in a run of its own? Open that file with “Ligand alone…”, in the list. Wells in the titration's own files are found by their names, such as “10uM NB65”.")
+      else shiny::div(class = "hint", "Melted in a run of its own? Open that file with “Ligand alone…”, in the list. Wells in the titration's own files are found by their names, such as “10uM Ligand”.")
     })
     shiny::observeEvent(input$lig_same, { w <- misfit(); if (length(w) != 1) return(); s <- smp(); for (i in names(ligs())) s[[i]]$lig <- target()$ligand; smp(s) }, ignoreInit = TRUE)
     # Says what became of a ligand-only file.

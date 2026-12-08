@@ -6,7 +6,6 @@
 #    cg_theme()          bslib theme (light default; dark via input_dark_mode)
 #    cg_tokens(dark)     colours for plots, matching www/suite.css
 #    ws_layout()         navigator | plot + docked table | properties + status
-#    legacy_panel()      wrapper for tools not yet migrated (keeps old look)
 #    export dialog       one figure-export dialog for every workspace
 #
 ################################################################################
@@ -59,8 +58,6 @@ cg_asset <- function(file) {
   if (is.na(p)) file else paste0(file, "?v=", substr(unname(tools::md5sum(p)), 1, 8))
 }
 
-# Tools not yet moved to the new layout keep their old look inside this box.
-legacy_panel <- function(...) shiny::div(class = "legacy-tool", `data-bs-theme` = "dark", ...)
 
 # The workspace grid. `nav`, `props`: tag lists for the side panels.
 # `toolbar`: content for the bar above the plot. `plot`: the plot output.

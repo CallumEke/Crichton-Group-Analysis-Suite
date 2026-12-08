@@ -2,7 +2,7 @@
 #  ws_measure.R  --  Gels & blots: Measure (Dec 2026 redesign)
 ################################################################################
 #
-#  One page, two tools, switched from the toolbar:
+#  Two tools with a tab each, and a switch between them at the left of both pages:
 #    MW estimation    R/ws_mw.R     the ladder, and the size of any band
 #    Densitometry     R/ws_dens.R   how much is in a band, lane by lane
 #  They replace mod_gel_analysis.R, and share what is here: the open images, their crop
@@ -22,23 +22,19 @@ GEL_ROLES <- c("Sample" = "sample", "Ladder" = "ladder", "Standard" = "std", "Le
 .gm_no_ladder <- function(type = "precision", mw = GEL_LADDERS[[type]]$mw) data.frame(mw = mw, x = rep(NA_real_, length(mw)), y = rep(NA_real_, length(mw)))
 .gm_num <- function(v, lo = -Inf, hi = Inf) { v <- suppressWarnings(as.numeric(v)); if (length(v) == 1 && is.finite(v) && v >= lo && v <= hi) v else NA_real_ }
 
-# The MW | Densitometry switch at the left of each tool's toolbar.
-measure_switch <- function(ns, active) {
-  b <- function(v, label) shiny::tags$button(type = "button", `aria-pressed` = if (v == active) "true" else "false", onclick = sprintf("Shiny.setInputValue('%s', '%s')", ns("method"), v), label)
-  shiny::div(class = "method-sw", role = "group", `aria-label` = "Tool", b("mw", "MW estimation"), b("dens", "Densitometry"))
-}
-measure_ws_ui <- function(id) {
-  ns <- shiny::NS(id)
-  shiny::div(class = "quant html-fill-item html-fill-container", shiny::div(style = "display:none", shiny::actionButton(ns("clear"), "Reset")),
-    shiny::conditionalPanel("input.method != 'dens'", ns = ns, class = "html-fill-item html-fill-container", mw_ws_ui(ns("mw"), measure_switch(ns, "mw"))),
-    shiny::conditionalPanel("input.method == 'dens'", ns = ns, class = "html-fill-item html-fill-container", style = "display:none", dens_ws_ui(ns("dens"), measure_switch(ns, "dens"))))
+# The page of one tool. which: "mw" or "dens". The button "Reset tool" presses is on the
+# first page, and resets what both share.
+measure_page <- function(id, which) {
+  ns <- shiny::NS(id); sw <- cg_tool_switch(c("MW", "DENS"), toupper(which), "Tool")
+  if (which == "dens") dens_ws_ui(ns("dens"), sw)
+  else shiny::div(class = "quant html-fill-item html-fill-container", shiny::div(style = "display:none", shiny::actionButton(ns("clear"), "Reset")), mw_ws_ui(ns("mw"), sw))
 }
 measure_ws_server <- function(id, dark = shiny::reactive(FALSE), share = NULL) {
   shiny::moduleServer(id, function(input, output, session) {
     st <- measure_store(session, share); mw <- mw_ws_server("mw", st, dark); de <- dens_ws_server("dens", st, dark)
     shiny::observeEvent(input$clear, { st$reset(shiny::isolate(st$reset()) + 1L); st$example() }, ignoreInit = TRUE)
     first <- shiny::observe({ first$destroy(); tryCatch(shiny::isolate(st$example()), error = function(e) message("[Measure] example load failed: ", conditionMessage(e))) })
-    shiny::reactive(list(method = input$method %||% "mw", doc = st$doc(), mw = mw(), dens = de()))
+    shiny::reactive(list(doc = st$doc(), mw = mw(), dens = de()))
   })
 }
 

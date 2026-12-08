@@ -5,7 +5,6 @@
    set by bslib::input_dark_mode). Every colour is a --cg-* token so the
    workspaces, tables and plot chrome follow the mode. Colour is reserved for
    data and for things you can act on (the blue accent).
-   Tools not yet migrated live inside .legacy-tool and use legacy.css.
    ========================================================================== */
 
 :root, [data-bs-theme="light"] {
@@ -226,10 +225,6 @@ body { background: var(--cg-canvas); color: var(--cg-ink); font-family: var(--cg
 .ws-tool:focus-visible { outline: 2px solid var(--cg-accent); outline-offset: -2px; }
 .ws-tool b { font-weight: 500; color: var(--cg-ink); font-size: 13.5px; }
 .ws-tool span { grid-column: 1; color: var(--cg-ink-3); font-size: 12px; }
-.ws-tool em { grid-row: 1; grid-column: 2; font: 500 10px var(--cg-font-mono); font-style: normal; letter-spacing: 0.06em;
-  text-transform: uppercase; color: var(--cg-ink-3); align-self: center; }
-.ws-tool em.new { color: var(--cg-ok); }
-.start-foot { color: var(--cg-ink-3); font-size: 12px; }
 
 /* Axes range boxes and fraction highlight rows (Chromatography) */
 .pp .rng { display: flex; align-items: center; gap: 0.3rem; }
@@ -397,6 +392,22 @@ button.well:focus-visible { outline: 2px solid var(--cg-accent); outline-offset:
 .ct-area { height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .ct-plot { flex: 1; min-height: 0; padding: 0.3rem 0.5rem 0; }
 .ct-plot.scroll { overflow-y: auto; }
+
+/* ---- Proton conductance (R/ws_flux.R) ---- */
+.fx-plot { flex: 1; min-height: 0; padding: 0.2rem 0.4rem 0; }
+.fx-plot > .html-widget-output { height: 100% !important; }
+.fx-cols { height: 100%; display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 0.4rem; }
+.fx-cols > div { min-width: 0; min-height: 0; }
+.fx-steps { margin: 0; padding-left: 1.1rem; font-size: 12px; color: var(--cg-ink-2); }
+.fx-steps li { margin-bottom: 0.35rem; }
+.fx-tbl input[type=checkbox] { width: 14px; height: 14px; margin: 0; vertical-align: middle; accent-color: var(--cg-accent); cursor: pointer; }
+.fx-tbl tbody tr { cursor: default; }
+.fx-mv { white-space: nowrap; }
+.fx-mv button { width: 22px; height: 22px; padding: 0; border: 1px solid var(--cg-line); border-radius: 3px; background: var(--cg-surface); color: var(--cg-ink-2); font-size: 12px; line-height: 1; }
+.fx-mv button + button { margin-left: 2px; }
+.fx-mv button:hover:not(:disabled) { border-color: var(--cg-accent); color: var(--cg-accent); }
+.fx-mv button:disabled { opacity: 0.35; }
+.nv-row input[type=radio] { accent-color: var(--cg-accent); margin: 0; width: 14px; height: 14px; flex: none; pointer-events: none; }
 .ct-nh { font-size: 11px; font-weight: 600; color: var(--cg-ink-3); padding: 0.3rem 0 0.15rem; }
 .ct-nm { display: flex; align-items: center; gap: 0.3rem; padding: 1px 0; }
 .ct-nm input[type=checkbox] { margin: 0; flex: none; accent-color: var(--cg-accent); }

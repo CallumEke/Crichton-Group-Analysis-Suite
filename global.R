@@ -8,7 +8,7 @@
 #  If the analytic helpers fail to load here, the per-tool UIs in R/mod_*.R
 #  will try again at UI build time AND render a self-diagnosing card showing
 #  exactly what went wrong (missing package, missing file, source error...).
-#  See utils_theme.R: missing_helper_warning() / ensure_helper_loaded().
+#  See utils_theme.R: ensure_helper_loaded().
 #
 ################################################################################
 
@@ -32,7 +32,7 @@ required <- c(
 
 # Null-default operator. Defined FIRST: it is used immediately below, and base
 # R only ships `%||%` from 4.4.0 - on R 4.3 and older, using it before this
-# line stopped the app from starting. Same definition as utils_theme.R.
+# line stopped the app from starting. Same definition as in utils_theme.R.
 `%||%` <- function(a, b) if (is.null(a)) b else a
 
 # Set a CRAN mirror so install.packages() doesn't try to prompt interactively
@@ -94,8 +94,8 @@ app_dir <- tryCatch({
 
 # -- Shared utilities ---------------------------------------------------------
 source(file.path(app_dir, "R", "utils_theme.R"))
-source(file.path(app_dir, "R", "utils_cpm.R"))     # CPM load-window helpers
 source(file.path(app_dir, "R", "shell.R"))         # redesigned shell: theme, layout, export dialog
+source(file.path(app_dir, "R", "tools.R"))         # the list of tools, for the toolbar and the start page
 
 # -- Analytic helpers ---------------------------------------------------------
 # Sourced into globalenv() so functions like read_softmax_bca() are visible
@@ -121,7 +121,7 @@ for (f in c("softmax_bca_improved.R",
 }
 
 # -- Modules ------------------------------------------------------------------
-for (m in c("mod_home", "ws_akta", "ws_bca", "ws_a280", "ws_quant", "gel_figure", "gel_image", "gel_find", "gel_measure", "ws_gel", "mod_cpm", "cpm_runs", "melt_fit", "ws_qc", "ws_contour", "ws_deconv",
-            "ws_measure", "ws_mw", "ws_dens", "mod_ucp1")) {
+for (m in c("mod_home", "ws_akta", "ws_bca", "ws_a280", "ws_quant", "gel_figure", "gel_image", "gel_find", "gel_measure", "ws_gel", "cpm_runs", "melt_fit", "peak_avg", "ws_qc", "ws_avg", "ws_contour", "ws_deconv",
+            "ws_measure", "ws_mw", "ws_dens", "xl_charts", "flux", "flux_xlsx", "ws_flux")) {
   source(file.path(app_dir, "R", paste0(m, ".R")))
 }
