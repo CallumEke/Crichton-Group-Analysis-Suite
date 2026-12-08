@@ -2,7 +2,7 @@
 
 Shiny app providing analysis tools for the Crichton Group:
 ÄKTA chromatography, BCA protein quantification, CPM thermostability (QC,
-CPM Peak, peak deconvolution, titration contour), gel/Western annotation, MW
+peak averaging, peak deconvolution, titration contour), gel/Western annotation, MW
 estimation and densitometry, UV-Vis absorbance, and UCP1 proton
 conductance.
 
@@ -35,6 +35,7 @@ exact file or package that's the problem.
 ├── app.R                  navigation and wiring
 ├── global.R               packages, helper sourcing, module loading
 ├── R/
+│   ├── tools.R            the list of tools: the toolbar and the start page use it
 │   ├── shell.R            the workspace layout, theme and export dialog
 │   ├── utils_theme.R      shared ggplot themes and UI parts
 │   ├── mod_home.R         start page
@@ -50,17 +51,18 @@ exact file or package that's the problem.
 │   ├── cpm_runs.R         shared by the CPM tools: opening RotorGene files,
 │   │                      sample names, peaks, the list of runs
 │   ├── ws_qc.R            CPM QC
+│   ├── ws_avg.R           CPM peak averaging (method in peak_avg.R)
 │   ├── ws_contour.R       CPM titration contour
 │   ├── ws_deconv.R        CPM peak deconvolution (fitting in melt_fit.R)
 │   │
-│   ├── mod_cpm.R          CPM Peak                        (older layout)
-│   ├── utils_cpm.R        helpers for CPM Peak            (older layout)
-│   └── mod_ucp1.R         UCP1 proton conductance         (older layout)
+│   ├── ws_flux.R          proton conductance
+│   ├── flux.R             reads its traces, finds the calibration steps and the [H⁺]
+│   ├── flux_xlsx.R        its Excel workbook
+│   └── xl_charts.R        draws real Excel charts in a workbook
 ├── inst/analytics/        analytic helper functions (from the original scripts)
 ├── inst/examples/         example data each tool loads on start-up
 ├── www/
 │   ├── suite.css          app stylesheet
-│   ├── legacy.css         styles for the tools in the older layout
 │   ├── custom.js          drag and drop, copy buttons, shared behaviour
 │   └── gel.js             draws gels on screen, with the marks you can drag
 ├── MIGRATION_GUIDE.md     history of the split from the single-file app
@@ -71,8 +73,11 @@ exact file or package that's the problem.
 
 They differ on purpose. QC takes the top of each peak, found the way the
 RotorGene software finds it. The titration contour uses the same peaks and
-averages the repeats, for a titration or a panel of proteins and conditions. CPM Peak takes the centre of the peak's area. Peak
-deconvolution fits the separate melts inside a peak.
+averages the repeats, for a titration or a panel of proteins and conditions. Peak averaging takes the centre of the
+area above a straight baseline, over a range shared by a condition's repeats: one
+Tm for a split or shouldered melt, weighted by each part's share of the signal
+(`peak_avg.R` says what it was checked on). Peak deconvolution fits the separate
+melts inside a peak.
 
 ### How gels are measured
 
@@ -87,6 +92,20 @@ lab's Precision Plus gels (`.GEL_SPACING` in `gel_find.R`). Molecular weights us
 a cubic fit of log10(MW) against distance, and the error shown comes from hiding
 each ladder band in turn and predicting it from the others.
 
+### How proton conductance is calculated
+
+As in the lab's Excel template. 1/fluorescence falls in a straight line with [H⁺],
+so each batch's own proton calibration turns its traces into [H⁺]. Once the
+buffer is used up more acid changes nothing, and those steps are left out
+(`flux_use()` in `flux.R`, checked against 66 workbooks done by hand).
+
+The app does not fit the rates. That stays in Prism, where the start, the range
+and the points to leave out are chosen trace by trace. The workbook is set up for
+the answers: paste Plateau, Top and K, and its charts fill in.
+
+The usual setting is 4 mM per step: 2 µL of 1 M H₂SO₄ added to 500 µL, the lab's
+protocol and the figure in all its workbooks. The rates are in proportion to it.
+
 All tools are migrated to modules. Each tool exports its own results; the
 cross-tool "Export Report" zip described in MIGRATION_GUIDE.md was removed.
 
@@ -95,8 +114,8 @@ cross-tool "Export Report" zip described in MIGRATION_GUIDE.md was removed.
 1. Create `R/ws_yourtool.R` with a `yourtool_ws_ui()` built on `ws_layout()`
    (`R/shell.R`) and a `yourtool_ws_server()`. `R/ws_qc.R` is a good one to copy.
 2. Add its name to the loop in `global.R`.
-3. Add a `nav_panel("Your Tool", value = "YOURTOOL", yourtool_ws_ui("yourtool"))`
-   entry to `app.R`, and its value to `fillable`.
+3. Add it to `cg_tools()` in `R/tools.R`. That puts it in the toolbar and on the
+   start page, and tells "Reset tool" what to reset.
 4. Call `yourtool_ws_server("yourtool", dark = dark)` in the server function in `app.R`.
 
 See `MIGRATION_GUIDE.md` for full detail.
