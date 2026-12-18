@@ -31,7 +31,7 @@ dens_ws_ui <- function(id, switch) {
     plot = shiny::div(class = "gm-area", shiny::uiOutput(ns("verdict"), class = "dcv-verdict"), shiny::div(class = "gm-cols", gel_canvas_output(ns("canvas")),
       shiny::div(class = "gm-side", cpm_switch(ns, "side", c("Chart" = "chart", "Lane profile" = "prof", "Standard curve" = "std"), "Plot"), shiny::plotOutput(ns("side_plot"), height = "100%")))),
     dock_title = "Lanes", dock_sub = shiny::textOutput(ns("dock_sub"), inline = TRUE),
-    dock_actions = shiny::tagList(shiny::uiOutput(ns("copy_btn"), inline = TRUE), shiny::downloadButton(ns("dl_csv"), "CSV", class = "cg-btn"), shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn")),
+    dock_actions = shiny::tagList(shiny::uiOutput(ns("copy_btn"), inline = TRUE), shiny::downloadButton(ns("dl_csv"), "CSV", class = "cg-btn"), shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn"), cg_table_button(ns)),
     dock = shiny::uiOutput(ns("tbl")),
     props = shiny::tagList(
       pp_group("Band", shiny::uiOutput(ns("rows_ui"))),
@@ -144,6 +144,20 @@ dens_ws_server <- function(id, st, dark = shiny::reactive(FALSE)) {
     # ---- Exports -------------------------------------------------------------------------------------------------------------
     res_df <- function() { d <- results(); if (is.null(d)) return(data.frame(Note = "No band marked")); f <- std(); o <- data.frame(Lane = d$n, Name = d$name, Type = names(GEL_ROLES)[match(d$role, GEL_ROLES)], Band = row_name(rows(), row_id()), Volume = signif(d$volume, 6), Peak_over_noise = round(d$snr, 1), Cut_off_pct = round(d$cut, 1), stringsAsFactors = FALSE); if (isTRUE(input$std)) o[[paste0("Standard_", gsub("µ", "u", units()))]] <- d$amount_in; if (isTRUE(input$loads)) { o$Loaded_ul <- d$loaded; o$Fraction_ml <- d$total }; if (!is.null(f)) { o[[paste0("In_lane_", gsub("µ", "u", units()))]] <- signif(d$amount, 5); if (isTRUE(input$loads)) o[[paste0("In_fraction_", gsub("µ", "u", units()))]] <- signif(d$whole, 5) }; o$Percent_of_reference <- round(ifelse(d$role == "sample", d$rel, NA), 2); o$Percent_of_lane <- round(d$share, 2); o$Note <- d$note; o }
     output$copy_btn <- shiny::renderUI(cg_copy_button(cpm_tsv(res_df())))
+    # ---- The bands as a publication table --------------------------------------------------------
+    # Essential is the lane, how strong the band is and how that compares with the reference;
+    # full detail keeps every column.
+    # Only the table goes in the image: how the numbers were made belongs in the methods.
+    tbl_spec <- function(style) {
+      d <- res_df(); if (is.null(d) || !nrow(d) || (!is.null(d$Note) && ncol(d) == 1)) return(NULL)
+      if (identical(style, "full")) return(cg_tbl_from_df(d))
+      amt <- grep("^In_lane_", names(d), value = TRUE)[1]
+      cg_tbl_from_df(d, cols = c(Lane = "Lane", Name = "Sample", Volume = "Volume",
+        if (!is.na(amt)) stats::setNames(sprintf("Amount (%s)", sub("^u", "µ", sub("^In_lane_", "", amt))), amt),
+        Percent_of_reference = "% of reference", Percent_of_lane = "% of lane"))
+    }
+    cg_table_wire(input, output, session, tbl_spec, "densitometry", "Export the table as a figure")
+
     output$dl_csv <- shiny::downloadHandler(filename = function() ts_filename("densitometry", "csv"), content = function(file) utils::write.csv(res_df(), file, row.names = FALSE, na = ""))
     output$dl_xlsx <- shiny::downloadHandler(filename = function() ts_filename("densitometry", "xlsx"), content = function(file) { r <- st$cur(); f <- std(); s <- rows(); all <- if (length(s)) do.call(rbind, lapply(names(s), function(i) { b <- boxes()[[i]]; L <- used(r); data.frame(Band = row_name(s, i), Lane = num(r), Name = L$name, Volume = signif(b$volume, 6), Peak_over_noise = round(b$snr, 1), Cut_off_pct = round(b$cut, 1)) })) else data.frame(Note = "No band marked"); set <- data.frame(Setting = c("Image", "Data", "Background", "Reference (100%)", "Loading control", "Standard curve", "Results are for", "Exported"), Value = c(r$file %||% "", if (is.null(r)) "" else if (r$kind == "raw") "16-bit, as recorded" else "8-bit picture: strong bands may be cut off", names(DENS_GROUND)[match(input$ground %||% "ball", DENS_GROUND)], ylab_ref(), if (nzchar(ctrl())) row_name(s, ctrl()) else "none", if (is.null(f)) "none" else sprintf("%s, %d standards, R2 %.4f", names(DENS_MODELS)[match(f$model, DENS_MODELS)], f$n, f$r2), if (isTRUE(input$loads)) "the whole fraction" else "what was loaded", format(Sys.time(), "%Y-%m-%d %H:%M:%S")))
       wb <- openxlsx::createWorkbook(); b <- openxlsx::createStyle(textDecoration = "bold"); for (n in c("Results", "All bands", if (!is.null(f)) "Standards", "Settings")) { openxlsx::addWorksheet(wb, n); openxlsx::writeData(wb, n, switch(n, Results = res_df(), "All bands" = all, Standards = stats::setNames(data.frame(f$points$amount, f$points$volume, round(f$points$hidden, 3), round(f$points$error, 1)), c(paste0("Amount_", units()), "Volume", "Predicted_when_hidden", "Error_pct")), set), headerStyle = b) }; openxlsx::saveWorkbook(wb, file, overwrite = TRUE) })

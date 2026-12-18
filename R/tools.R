@@ -34,7 +34,11 @@ cg_tools <- function() {
       tool("MW", "MW estimation", "Finds the ladder and gives the apparent size of any band", function() measure_page("measure", "mw"), "measure-clear"),
       tool("DENS", "Densitometry", "How much is in a band, lane by lane, with standards or purification steps", function() measure_page("measure", "dens"), "measure-clear"))),
     list(name = "Membrane transport", icon = "vial", desc = "Fluorimetric proton-flux assays.", tools = list(
-      tool("UCP1", "Proton conductance", "Calibrates SPQ liposome traces, ready for Prism, and sets up the Rates workbook", function() flux_ws_ui("ucp1"), "ucp1-clear")))
+      tool("UCP1", "Proton conductance", "Calibrates SPQ liposome traces, ready for Prism, and sets up the Rates workbook", function() flux_ws_ui("ucp1"), "ucp1-clear"))),
+    list(name = "FIDA", icon = "droplet", desc = "Flow-induced dispersion analysis runs.", tools = list(
+      tool("FIDAFIT", "Peak fitting", "Fits each run's Taylorgram peak and gives its Rh, as the instrument does", function() fida_page("fida", "fit"), "fida-clear"),
+      tool("FIDAPLOT", "Peak plotting", "Taylorgrams with repeats averaged, the error shaded and the fit over them", function() fida_page("fida", "plot"), "fida-clear"),
+      tool("FIDABIND", "Binding curve", "Rh against concentration, fitted for Kd and the size of the complex", function() fida_page("fida", "bind"), "fida-clear")))
   )
 }
 cg_tool_list <- function() do.call(c, lapply(cg_tools(), `[[`, "tools"))

@@ -65,7 +65,8 @@ avg_ws_ui <- function(id) {
       sw("tab", c("Samples" = "smp", "Repeats" = "reps"), "Table"),
       shiny::uiOutput(ns("copy_btn"), inline = TRUE),
       shiny::downloadButton(ns("dl_csv"), "CSV", class = "cg-btn"),
-      shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn")),
+      shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn"),
+      cg_table_button(ns)),
     dock = shiny::tagList(
       shiny::conditionalPanel("input.tab != 'reps'", ns = ns, reactable::reactableOutput(ns("smp_tbl"))),
       shiny::conditionalPanel("input.tab == 'reps'", ns = ns, style = "display:none", reactable::reactableOutput(ns("rep_tbl")))),
@@ -355,6 +356,23 @@ avg_ws_server <- function(id, dark = shiny::reactive(FALSE), share = NULL) {
                 "One per protein and condition, shared by its repeats", sprintf("%g C either side of the main peaks of its samples", PA$pad),
                 sprintf("Largest change in Tm when either end of the range moves %g C", PA$nudge), format(Sys.time(), "%Y-%m-%d %H:%M:%S")), stringsAsFactors = FALSE)
     output$copy_btn <- shiny::renderUI(cg_copy_button(cpm_tsv(if (identical(input$tab, "reps")) reps_df() else samples_df())))
+    # ---- The table as a publication table --------------------------------------------------------
+    # Whichever tab is showing. Essential keeps the melting point and the shift; full detail
+    # keeps every column.
+    # Only the table goes in the image: how the numbers were made belongs in the methods.
+    tbl_spec <- function(style) {
+      reps <- identical(input$tab, "reps")
+      d <- if (reps) reps_df() else samples_df()
+      if (is.null(d) || !nrow(d) || (!is.null(d$Note) && ncol(d) == 1)) return(NULL)
+      if (identical(style, "full")) return(cg_tbl_from_df(d))
+      cg_tbl_from_df(d, cols = if (reps)
+        c(Protein = "Protein", Condition = "Condition", n = "n", Tm_C = "Tm (°C)", Tm_SD = "SD",
+          dTm_vs_standard_C = "ΔTm (°C)", dTm_SD = "SD")
+        else c(Sample = "Sample", Protein = "Protein", Condition = "Condition", Tm_C = "Tm (°C)",
+               dTm_vs_standard_C = "ΔTm (°C)"))
+    }
+    cg_table_wire(input, output, session, tbl_spec, "CPM_peak_averaging", "Export the table as a figure")
+
     output$dl_csv <- shiny::downloadHandler(
       filename = function() ts_filename(if (identical(input$tab, "reps")) "CPM_peak_averaging_repeats" else "CPM_peak_averaging", "csv"),
       content = function(file) utils::write.csv(if (identical(input$tab, "reps")) reps_df() else samples_df(), file, row.names = FALSE, na = ""))

@@ -23,7 +23,7 @@ mw_ws_ui <- function(id, switch) {
       shiny::div(class = "r", shiny::actionButton(ns("undo"), "Undo", class = "cg-btn", title = "Ctrl+Z"), shiny::actionButton(ns("export_open"), "Export figure…", class = "cg-btn primary"))),
     plot = shiny::div(class = "gm-area", shiny::uiOutput(ns("verdict"), class = "dcv-verdict"), shiny::div(class = "gm-cols", gel_canvas_output(ns("canvas")), shiny::div(class = "gm-side", shiny::plotOutput(ns("curve"), height = "100%")))),
     dock_title = "Molecular weights", dock_sub = shiny::textOutput(ns("dock_sub"), inline = TRUE),
-    dock_actions = shiny::tagList(cpm_switch(ns, "tab", c("Bands" = "bands", "Ladder" = "lad"), "Table"), shiny::uiOutput(ns("copy_btn"), inline = TRUE), shiny::downloadButton(ns("dl_csv"), "CSV", class = "cg-btn"), shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn")),
+    dock_actions = shiny::tagList(cpm_switch(ns, "tab", c("Bands" = "bands", "Ladder" = "lad"), "Table"), shiny::uiOutput(ns("copy_btn"), inline = TRUE), shiny::downloadButton(ns("dl_csv"), "CSV", class = "cg-btn"), shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn"), cg_table_button(ns)),
     dock = shiny::uiOutput(ns("tbl")),
     props = shiny::tagList(
       pp_group("Bands to measure",
@@ -91,6 +91,29 @@ mw_ws_server <- function(id, st, dark = shiny::reactive(FALSE)) {
     # ---- Exports --------------------------------------------------------------------------------------------
     cur_df <- function() if (identical(input$tab, "lad")) lad_df() else band_df()
     output$copy_btn <- shiny::renderUI(cg_copy_button(cpm_tsv(cur_df())))
+    # ---- The bands as a publication table --------------------------------------------------------
+    # Essential is the lane and what it weighs, with the range the calibration allows; full
+    # detail adds the distance run and the Rf.
+    # Only the table goes in the image: how the numbers were made belongs in the methods.
+    tbl_spec <- function(style) {
+      lad_tab <- identical(input$tab, "lad")
+      f <- fit(); d <- if (lad_tab) lad_df() else band_df()
+      if (is.null(d) || !nrow(d) || (!is.null(d$Note) && ncol(d) == 1) || (lad_tab && is.null(d$kDa))) return(NULL)
+      if (identical(style, "full")) return(cg_tbl_from_df(d))
+      if (lad_tab) return(cg_tbl_from_df(d,
+        cols = c(kDa = "Ladder band (kDa)", Distance_px = "Distance (px)",
+                 Predicted_when_hidden_kDa = "Predicted when hidden (kDa)", Error_pct = "Error (%)")))
+      B <- bands()
+      rng <- if (is.null(f)) rep("—", nrow(B)) else ifelse(is.finite(B$mw) & !nzchar(B$note),
+        sprintf("%s–%s", .mw_txt(B$mw * (1 - f$typical / 100)), .mw_txt(B$mw * (1 + f$typical / 100))), "—")
+      rows <- data.frame(Lane = B$n, Name = ifelse(nzchar(B$name), B$name, paste("Lane", B$n)),
+        MW = ifelse(is.finite(B$mw), .mw_txt(B$mw), "—"), Range = rng, stringsAsFactors = FALSE)
+      hd <- c("Lane", "Name", "Apparent MW (kDa)", if (is.null(f)) "Range (kDa)" else sprintf("Range, ± %s%% (kDa)", .mw_pct(f$typical)))
+      cg_tbl(rows, hd, align = c("r", "l", "r", "r"),
+             mono = c(TRUE, FALSE, TRUE, TRUE), bold = c(FALSE, FALSE, TRUE, FALSE))
+    }
+    cg_table_wire(input, output, session, tbl_spec, "gel_MW", "Export the table as a figure")
+
     output$dl_csv <- shiny::downloadHandler(filename = function() ts_filename(if (identical(input$tab, "lad")) "gel_ladder" else "gel_MW", "csv"), content = function(file) utils::write.csv(cur_df(), file, row.names = FALSE, na = ""))
     output$dl_xlsx <- shiny::downloadHandler(filename = function() ts_filename("gel_MW", "xlsx"), content = function(file) { r <- st$cur(); f <- fit(); set <- data.frame(Setting = c("Image", "Ladder", "Curve", "R2", "Typical error when a band is hidden (%)", "Worst (%)", "Exported"), Value = c(r$file %||% "", if (is.null(r)) "" else GEL_LADDERS[[r$ltype]]$name, if (is.null(f)) "" else c("straight line", "quadratic", "cubic")[f$degree], if (is.null(f)) "" else sprintf("%.5f", f$r2), if (is.null(f)) "" else sprintf("%.1f", f$typical), if (is.null(f)) "" else sprintf("%.1f", f$worst), format(Sys.time(), "%Y-%m-%d %H:%M:%S")))
       wb <- openxlsx::createWorkbook(); b <- openxlsx::createStyle(textDecoration = "bold"); for (n in c("Bands", "Ladder", "Settings")) { openxlsx::addWorksheet(wb, n); openxlsx::writeData(wb, n, switch(n, Bands = band_df(), Ladder = lad_df(), set), headerStyle = b) }; openxlsx::saveWorkbook(wb, file, overwrite = TRUE) })

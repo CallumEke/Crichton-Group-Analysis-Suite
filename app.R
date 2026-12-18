@@ -13,8 +13,11 @@
 #  measuring (R/ws_measure.R: MW in R/ws_mw.R, densitometry in R/ws_dens.R), CPM QC
 #  (R/ws_qc.R), peak averaging (R/ws_avg.R, with the method in R/peak_avg.R),
 #  peak deconvolution (R/ws_deconv.R, with the fitting in R/melt_fit.R),
-#  titration contour (R/ws_contour.R) and proton conductance (R/ws_flux.R, with
-#  its workbook in R/flux_xlsx.R). The CPM workspaces share R/cpm_runs.R.
+#  titration contour (R/ws_contour.R), proton conductance (R/ws_flux.R, with
+#  its workbook in R/flux_xlsx.R) and FIDA (R/ws_fida.R holds the runs the three FIDA
+#  tools share: peak fitting in R/ws_fida_fit.R, plotting in R/ws_fida_plot.R and
+#  binding curves in R/ws_fida_bind.R, all on R/fida.R).
+#  The CPM workspaces share R/cpm_runs.R.
 #
 #  Run locally:  shiny::runApp(".")
 #
@@ -76,6 +79,7 @@ server <- function(input, output, session) {
   gel_ws_server("gel", dark = dark, share = gel_share)
   measure_ws_server("measure", dark = dark, share = gel_share)
   flux_ws_server("ucp1", dark = dark)
+  fida_ws_server("fida", dark = dark)
 }
 
 shiny::shinyApp(ui = ui, server = server)

@@ -407,6 +407,21 @@ button.well:focus-visible { outline: 2px solid var(--cg-accent); outline-offset:
 .fx-mv button + button { margin-left: 2px; }
 .fx-mv button:hover:not(:disabled) { border-color: var(--cg-accent); color: var(--cg-accent); }
 .fx-mv button:disabled { opacity: 0.35; }
+
+/* ---- FIDA Peak fitting: the raw runs beside the stretch selected (R/ws_fida_fit.R) ---- */
+.fd-two { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.5rem; }
+.fd-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.fd-pane-h { flex: none; display: flex; align-items: baseline; gap: 0.5rem; padding: 0.15rem 0.3rem 0; font-size: 12px; font-weight: 600; color: var(--cg-ink); }
+.fd-pane-h .hint { font-weight: 400; }
+.fd-pane > .html-widget-output { flex: 1; min-height: 0; height: auto !important; }
+.fd-flag { color: var(--cg-bad, #C2410C); font-weight: 700; margin-left: 0.25rem; }
+.nv-row .mt.note-w { color: var(--cg-warn); }
+.fx-tbl td.bad { color: var(--cg-bad, #C2410C); font-weight: 600; }
+.fd-fix { margin: 0.1rem 0; }
+.fd-fix .form-group, .fd-fix .checkbox, .fd-fix .shiny-input-container { margin: 0 !important; }
+.fd-fix .checkbox label { min-height: 0; font-size: 12.5px; color: var(--cg-ink-2); white-space: nowrap; }
+.ws .fd-fix > .shiny-input-container:last-child { width: 84px !important; max-width: 84px !important; }
+.fd-fix input[type=text] { width: 100% !important; }
 .nv-row input[type=radio] { accent-color: var(--cg-accent); margin: 0; width: 14px; height: 14px; flex: none; pointer-events: none; }
 .ct-nh { font-size: 11px; font-weight: 600; color: var(--cg-ink-3); padding: 0.3rem 0 0.15rem; }
 .ct-nm { display: flex; align-items: center; gap: 0.3rem; padding: 1px 0; }
@@ -468,3 +483,6 @@ button.well:focus-visible { outline: 2px solid var(--cg-accent); outline-offset:
 .gm-tbl td input[type=text] { min-width: 72px; }
 @media (max-width: 1240px) { .gm-side .method-sw button { padding-inline: 0.45rem; font-size: 11.5px; } }
 .gm-tbl .note-w { font-size: 11.5px; }
+
+/* The table-export dialog's checkbox, clear of the field above it. */
+.modal .pp .tb-chk { margin: 0.45rem 0 0.1rem; }

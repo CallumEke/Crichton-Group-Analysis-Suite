@@ -14,8 +14,6 @@
 #
 ################################################################################
 
-BCA_TABLE_TITLE <- "BCA Assay Protein Yield Summary"
-
 # ---- Reading the file ------------------------------------------------------------
 # "a01 " -> "A1"; anything that isn't a well ID is returned as typed.
 .bca_norm_well <- function(w) {
@@ -280,7 +278,6 @@ bca_ws_ui <- function(id, method_switch = NULL) {
       open = FALSE),
     pp_group("Results",
       pp_fld("Decimal places", shiny::numericInput(ns("digits"), NULL, 2, min = 0, max = 6, step = 1)),
-      pp_fld("Table title", shiny::textInput(ns("tbl_title"), NULL, BCA_TABLE_TITLE, width = "150px")),
       shiny::div(class = "hint", "Concentration = (A − intercept) / slope × dilution. Yield = concentration × volume. An average is the mean of its dilutions' concentrations.")),
     pp_group("Display",
       shiny::checkboxInput(ns("show_wells"), "Show each standard well", TRUE),
@@ -298,7 +295,7 @@ bca_ws_ui <- function(id, method_switch = NULL) {
       shiny::uiOutput(ns("copy_btn"), inline = TRUE),
       shiny::downloadButton(ns("dl_csv"), "CSV", class = "cg-btn"),
       shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn"),
-      shiny::downloadButton(ns("dl_table_png"), "Table image", class = "cg-btn")),
+      cg_table_button(ns)),
     dock = shiny::tagList(
       shiny::conditionalPanel("input.dock_tab != 'standards'", ns = ns, reactable::reactableOutput(ns("samples_tbl"))),
       shiny::conditionalPanel("input.dock_tab == 'standards'", ns = ns, style = "display:none",
@@ -362,7 +359,6 @@ bca_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
     shiny::observeEvent(input$load_example, load_example(), ignoreInit = TRUE)
     shiny::observeEvent(input$clear, {
       shiny::updateTextInput(session, "std_name", value = "BSA")
-      shiny::updateTextInput(session, "tbl_title", value = BCA_TABLE_TITLE)
       shiny::updateNumericInput(session, "digits", value = 2)
       load_example()
     }, ignoreInit = TRUE)
@@ -827,14 +823,22 @@ bca_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
         }
         openxlsx::saveWorkbook(wb, file, overwrite = TRUE)
       })
-    output$dl_table_png <- shiny::downloadHandler(filename = function() ts_filename("BCA_results_table", "png"),
-      content = function(file) {
-        r <- table_rows(); shiny::req(r, nrow(r))
-        r <- r[r$kind != "member", , drop = FALSE]           # final values only
-        title <- trimws(input$tbl_title %||% ""); if (!nzchar(title)) title <- BCA_TABLE_TITLE
-        g <- .bca_table_figure(title, r, fit(), digits())
-        ggplot2::ggsave(file, g, width = 6, height = 1.6 + 0.32 * nrow(r), dpi = 300, bg = "white")
-      })
+    # ---- The results as a publication table ------------------------------------------------------
+    # Essential is what the yield summary is for: the sample, what it came out at and how much
+    # there is. Full detail keeps every column of the CSV.
+    # Only the table goes in the image: how the numbers were made belongs in the methods.
+    tbl_spec <- function(style) {
+      r <- table_rows(); if (is.null(r) || !nrow(r)) return(NULL)
+      if (identical(style, "full")) return(cg_tbl_from_df(export_df()[, 1:16, drop = FALSE]))
+      d <- digits()
+      r <- r[r$kind != "member", , drop = FALSE]; if (!nrow(r)) return(NULL)
+      nm <- ifelse(r$kind == "avg", sprintf("%s (%s)", r$name, .bca_mean_of(r$n_avg)), r$name)
+      conc <- ifelse(r$kind == "avg" & is.finite(r$sd), paste(cg_fmt(r$conc, d), "±", cg_fmt(r$sd, d)), cg_fmt(r$conc, d))
+      cg_tbl(data.frame(nm, conc, cg_fmt(r$volume, 2), cg_fmt(r$yield, d), stringsAsFactors = FALSE),
+             c("Sample", "Concentration (mg/mL)", "Volume (mL)", "Yield (mg)"),
+             align = c("l", "r", "r", "r"), mono = c(FALSE, TRUE, TRUE, TRUE), bold = c(FALSE, FALSE, FALSE, TRUE))
+    }
+    cg_table_wire(input, output, session, tbl_spec, "BCA_results", "Export the results as a table")
 
     shiny::observeEvent(input$export_open, shiny::showModal(export_modal(ns, "Export standard curve", show_range = FALSE,
       hint = "Figures are drawn white with black axes and show the same as the screen.")))
@@ -917,29 +921,3 @@ bca_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
 
 # Results table as an image: one row per final value (an average counts as
 # one, as mean ± SD), and the curve underneath.
-.bca_table_figure <- function(title, r, f, d) {
-  avg <- r$kind == "avg"
-  r$name <- ifelse(avg, sprintf("%s (%s)", r$name, .bca_mean_of(r$n_avg)), r$name)
-  cols <- c("Sample", "Conc. (mg/mL)", "Volume (mL)", "Yield (mg)")
-  conc <- ifelse(avg & is.finite(r$sd), paste(cg_fmt(r$conc, d), "±", cg_fmt(r$sd, d)), cg_fmt(r$conc, d))
-  vals <- cbind(r$name, conc, cg_fmt(r$volume, 2), cg_fmt(r$yield, d))
-  n <- nrow(vals); xs <- c(0, 0.55, 0.78, 1); hj <- c(0, 1, 1, 1)
-  ys <- rev(seq_len(n)) - 0.5; top <- n + 0.9
-  cells <- data.frame(x = rep(xs, each = n), y = rep(ys, 4), label = as.vector(vals), hjust = rep(hj, each = n),
-                      face = rep(c("plain", "bold", "plain", "bold"), each = n), fam = rep(c("sans", "mono", "mono", "mono"), each = n))
-  foot <- if (!is.null(f)) sprintf("Standard curve: %s, R² = %.4f, %d standards", .bca_equation(f), f$r2, f$n) else ""
-  ggplot2::ggplot() +
-    ggplot2::annotate("text", x = 0, y = top + 0.75, label = title, hjust = 0, vjust = 0, size = 4.4, fontface = "bold") +
-    ggplot2::annotate("segment", x = 0, xend = 1, y = top + 0.55, yend = top + 0.55, linewidth = 0.8) +
-    ggplot2::annotate("text", x = xs, y = top, label = cols, hjust = hj, vjust = 0.5, size = 2.9, colour = "grey40") +
-    ggplot2::annotate("segment", x = 0, xend = 1, y = n + 0.45, yend = n + 0.45, linewidth = 0.4, colour = "grey60") +
-    ggplot2::geom_text(data = cells, ggplot2::aes(x = x, y = y, label = label, hjust = hjust, fontface = face, family = fam),
-                       size = 3.3) +
-    ggplot2::annotate("segment", x = 0, xend = 1, y = seq_len(n) - 1, yend = seq_len(n) - 1, linewidth = 0.3, colour = "grey85") +
-    ggplot2::annotate("text", x = 0, y = -0.45, label = foot, hjust = 0, vjust = 1, size = 2.6, colour = "grey35") +
-    ggplot2::scale_x_continuous(limits = c(-0.02, 1.02), expand = c(0, 0)) +
-    ggplot2::scale_y_continuous(limits = c(-1.1, top + 1.5), expand = c(0, 0)) +
-    ggplot2::theme_void() +
-    ggplot2::theme(plot.background = ggplot2::element_rect(fill = "white", colour = NA),
-                   plot.margin = ggplot2::margin(14, 20, 10, 20))
-}

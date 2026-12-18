@@ -468,7 +468,8 @@ akta_ws_ui <- function(id) {
     dock_sub = shiny::textOutput(ns("dock_sub"), inline = TRUE),
     dock_actions = shiny::tagList(shiny::uiOutput(ns("copy_btn"), inline = TRUE),
       shiny::downloadButton(ns("dl_peaks_csv"), "CSV", class = "cg-btn"),
-      shiny::downloadButton(ns("dl_peaks_xlsx"), "Excel", class = "cg-btn")),
+      shiny::downloadButton(ns("dl_peaks_xlsx"), "Excel", class = "cg-btn"),
+      cg_table_button(ns)),
     dock = reactable::reactableOutput(ns("peaks")),
     props = props,
     status = shiny::uiOutput(ns("status"))
@@ -1078,6 +1079,27 @@ akta_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
         Vo_mL = cal$vo, Vt_mL = cal$vt, Cal_slope = cal$slope, Cal_intercept = cal$intercept,
         Exported = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), check.names = FALSE, stringsAsFactors = FALSE)
     }
+    # ---- The peaks as a publication table --------------------------------------------------------
+    # Essential is where each peak came off and how big it is; full detail keeps every column of
+    # the CSV that changes from peak to peak.
+    # Only the table goes in the image: how the numbers were made belongs in the methods.
+    tbl_spec <- function(style) {
+      t <- peak_tab(); if (is.null(t) || !nrow(t)) return(NULL)
+      if (identical(style, "full")) {
+        e <- peak_export_df()
+        for (k in c("Run", "File", "Ve_method", "Baseline", "Vo_mL", "Vt_mL", "Cal_slope", "Cal_intercept", "Exported")) e[[k]] <- NULL
+        return(cg_tbl_from_df(e))
+      }
+      mw <- any(is.finite(t$mw))
+      d <- data.frame(Peak = t$peak, Ve_mL = round(t$ve, 3), Height_mAU = round(t$height, 1),
+                      Area_mL_mAU = round(t$area, 1), Area_pct = round(t$pct, 1),
+                      stringsAsFactors = FALSE, check.names = FALSE)
+      if (mw) { d$Kav <- round(t$kav, 4); d$MW_kDa <- round(t$mw, 1) }
+      cg_tbl_from_df(d, cols = c(Peak = "Peak", Ve_mL = "Ve (mL)", Height_mAU = "Height (mAU)", Area_mL_mAU = "Area (mL mAU)",
+                                 Area_pct = "Area (%)", if (mw) c(Kav = "Kav", MW_kDa = "MW (kDa)")))
+    }
+    cg_table_wire(input, output, session, tbl_spec, "AKTA_peaks", "Export the peaks as a table")
+
     output$dl_peaks_csv <- shiny::downloadHandler(
       filename = function() ts_filename("AKTA_peaks", "csv"),
       content = function(file) utils::write.csv(peak_export_df(), file, row.names = FALSE))

@@ -68,7 +68,8 @@ qc_ws_ui <- function(id) {
       cpm_switch(ns, "tab", c("Samples" = "smp", "Averages" = "avg"), "Table"),
       shiny::uiOutput(ns("copy_btn"), inline = TRUE),
       shiny::downloadButton(ns("dl_csv"), "CSV", class = "cg-btn"),
-      shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn")),
+      shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn"),
+      cg_table_button(ns)),
     dock = shiny::tagList(
       shiny::conditionalPanel("input.tab != 'avg'", ns = ns, reactable::reactableOutput(ns("tbl"))),
       shiny::conditionalPanel("input.tab == 'avg'", ns = ns, style = "display:none", reactable::reactableOutput(ns("avg_tbl")))),
@@ -320,6 +321,21 @@ qc_ws_server <- function(id, dark = shiny::reactive(FALSE), share = NULL) {
     }
     avg_out <- function() { q <- avg_df(); if (is.null(q)) return(data.frame(Note = "No samples ticked")); data.frame(Protein = q$prot, Condition = q$cond, n = q$n, Tm_C = round(q$tm, 2), Tm_SD = round(q$tm_sd, 2), Each_repeat_C = q$each, dTm_C = round(q$dtm, 2), dTm_SD = round(q$dtm_sd, 2), stringsAsFactors = FALSE) }
     output$copy_btn <- shiny::renderUI(cg_copy_button(cpm_tsv(if (identical(input$tab, "avg")) avg_out() else smp_df())))
+    # ---- The table as a publication table --------------------------------------------------------
+    # Whichever tab is showing. Essential keeps the melting point and the shift; full detail
+    # keeps every column.
+    # Only the table goes in the image: how the numbers were made belongs in the methods.
+    tbl_spec <- function(style) {
+      avg <- identical(input$tab, "avg")
+      d <- if (avg) avg_out() else smp_df()
+      if (is.null(d) || !nrow(d) || (!is.null(d$Note) && ncol(d) == 1)) return(NULL)
+      if (identical(style, "full")) return(cg_tbl_from_df(d))
+      cg_tbl_from_df(d, cols = if (avg)
+        c(Protein = "Protein", Condition = "Condition", n = "n", Tm_C = "Tm (°C)", Tm_SD = "SD", dTm_C = "ΔTm (°C)", dTm_SD = "SD")
+        else c(Sample = "Sample", Protein = "Protein", Condition = "Condition", Tm_C = "Tm (°C)", dTm_C = "ΔTm (°C)"))
+    }
+    cg_table_wire(input, output, session, tbl_spec, "CPM_QC", "Export the table as a figure")
+
     output$dl_csv <- shiny::downloadHandler(filename = function() ts_filename(if (identical(input$tab, "avg")) "CPM_QC_averages" else "CPM_QC", "csv"),
       content = function(file) utils::write.csv(if (identical(input$tab, "avg")) avg_out() else smp_df(), file, row.names = FALSE, na = ""))
     output$dl_xlsx <- shiny::downloadHandler(filename = function() ts_filename("CPM_QC", "xlsx"), content = function(file) {
