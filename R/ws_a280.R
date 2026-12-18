@@ -219,7 +219,8 @@ a280_ws_ui <- function(id, method_switch = NULL) {
     dock_actions = shiny::tagList(
       shiny::uiOutput(ns("copy_btn"), inline = TRUE),
       shiny::downloadButton(ns("dl_csv"), "CSV", class = "cg-btn"),
-      shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn")),
+      shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn"),
+      cg_table_button(ns)),
     dock = reactable::reactableOutput(ns("results_tbl")),
     props = props,
     status = shiny::uiOutput(ns("status"))
@@ -569,6 +570,25 @@ a280_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
           cg_fmt(r$reported, 3), cg_fmt(r$mw, 1), cg_fmt(r$um, 2), r$note)), 1, paste, collapse = "\t")), collapse = "\n")
       cg_copy_button(tsv)
     })
+    # ---- The results as a publication table ------------------------------------------------------
+    # Essential is the concentration and the purity ratio; full detail keeps every absorbance
+    # read.
+    # Only the table goes in the image: how the numbers were made belongs in the methods.
+    tbl_spec <- function(style) {
+      r <- results(); if (is.null(r) || !nrow(r)) return(NULL)
+      if (identical(style, "full")) {
+        e <- export_df(); e$File <- NULL; e$Exported <- NULL
+        return(cg_tbl_from_df(e))
+      }
+      um <- any(is.finite(r$um))
+      d <- data.frame(Sample = r$name, A260_A280 = round(r$ratio, 3),
+                      Concentration_mg_mL = round(r$conc, 4), stringsAsFactors = FALSE, check.names = FALSE)
+      if (um) d$Concentration_uM <- round(r$um, 3)
+      cg_tbl_from_df(d, cols = c(Sample = "Sample", A260_A280 = "A260/A280", Concentration_mg_mL = "Concentration (mg/mL)",
+                                 if (um) c(Concentration_uM = "Concentration (µM)")))
+    }
+    cg_table_wire(input, output, session, tbl_spec, "A280_results", "Export the results as a table")
+
     output$dl_csv <- shiny::downloadHandler(filename = function() ts_filename("A280_results", "csv"),
       content = function(file) utils::write.csv(export_df(), file, row.names = FALSE))
     output$dl_xlsx <- shiny::downloadHandler(filename = function() ts_filename("A280_results", "xlsx"),

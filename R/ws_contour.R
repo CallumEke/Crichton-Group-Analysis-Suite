@@ -176,7 +176,8 @@ contour_ws_ui <- function(id) {
       cpm_switch(ns, "tab", c("Averages" = "conc", "Samples" = "smp"), "Table"),
       shiny::uiOutput(ns("copy_btn"), inline = TRUE),
       shiny::downloadButton(ns("dl_csv"), "CSV", class = "cg-btn"),
-      shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn")),
+      shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn"),
+      cg_table_button(ns)),
     dock = shiny::tagList(
       shiny::conditionalPanel("input.tab != 'smp'", ns = ns, reactable::reactableOutput(ns("conc_tbl"))),
       shiny::conditionalPanel("input.tab == 'smp'", ns = ns, style = "display:none", reactable::reactableOutput(ns("smp_tbl")))),
@@ -504,6 +505,23 @@ contour_ws_server <- function(id, dark = shiny::reactive(FALSE), share = NULL) {
       o
     }
     output$copy_btn <- shiny::renderUI(cg_copy_button(cpm_tsv(if (identical(input$tab, "smp")) smp_df() else conc_df())))
+    # ---- The table as a publication table --------------------------------------------------------
+    # Whichever tab is showing, for a panel or for a titration. Essential keeps the melting
+    # point and the shift; full detail keeps every column.
+    # Only the table goes in the image: how the numbers were made belongs in the methods.
+    tbl_spec <- function(style) {
+      smp <- identical(input$tab, "smp"); pn <- panel()
+      d <- if (smp) smp_df() else conc_df()
+      if (is.null(d) || !nrow(d) || (!is.null(d$Note) && ncol(d) == 1)) return(NULL)
+      if (identical(style, "full")) return(cg_tbl_from_df(d))
+      cols <- if (smp && pn) c(Sample = "Sample", Protein = "Protein", Condition = "Condition", Tm_C = "Tm (°C)", dTm_C = "ΔTm (°C)")
+        else if (smp) c(Sample = "Sample", Concentration_uM = "Concentration (µM)", Tm_C = "Tm (°C)")
+        else if (pn) c(Protein = "Protein", Condition = "Condition", n = "n", Tm_C = "Tm (°C)", SEM = "SEM", dTm_C = "ΔTm (°C)")
+        else c(Concentration_uM = "Concentration (µM)", n = "n", Tm_C = "Tm (°C)", SEM = "SEM", dTm_C = "ΔTm (°C)")
+      cg_tbl_from_df(d, cols = cols)
+    }
+    cg_table_wire(input, output, session, tbl_spec, "CPM_titration", "Export the table as a figure")
+
     output$dl_csv <- shiny::downloadHandler(filename = function() ts_filename(paste0(if (panel()) "CPM_panel" else "CPM_titration", if (identical(input$tab, "smp")) "_samples" else "_Tm"), "csv"), content = function(file) utils::write.csv(if (identical(input$tab, "smp")) smp_df() else conc_df(), file, row.names = FALSE, na = ""))
     output$dl_avg <- shiny::downloadHandler(filename = function() ts_filename(if (panel()) "CPM_panel_averages" else "CPM_titration_averages", "csv"), content = function(file) utils::write.csv(avg_df(), file, row.names = FALSE, na = ""))
     output$dl_xlsx <- shiny::downloadHandler(filename = function() ts_filename(if (panel()) "CPM_panel" else "CPM_titration", "xlsx"), content = function(file) {

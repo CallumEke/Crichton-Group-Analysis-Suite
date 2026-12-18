@@ -72,7 +72,7 @@ flux_ws_ui <- function(id) {
       shiny::conditionalPanel("!input.view || input.view == 'tr'", ns = ns, class = "fx-plot", plotly::plotlyOutput(ns("plot"), height = "100%")),
       shiny::conditionalPanel("input.view && input.view != 'tr'", ns = ns, class = "fx-plot", style = "display:none", shiny::div(class = "fx-cols", shiny::plotOutput(ns("cal_trace"), height = "100%"), shiny::plotOutput(ns("cal_curve"), height = "100%", click = ns("curve_click"))))),
     dock_title = shiny::textOutput(ns("dock_title"), inline = TRUE), dock_sub = shiny::textOutput(ns("dock_sub"), inline = TRUE),
-    dock_actions = shiny::tagList(shiny::uiOutput(ns("auto_btn"), inline = TRUE), shiny::downloadButton(ns("dl_csv"), "CSV", class = "cg-btn")),
+    dock_actions = shiny::tagList(shiny::uiOutput(ns("auto_btn"), inline = TRUE), shiny::downloadButton(ns("dl_csv"), "CSV", class = "cg-btn"), cg_table_button(ns)),
     dock = shiny::uiOutput(ns("table")),
     props = shiny::tagList(
       pp_group("Prism and Excel", shiny::tags$ol(class = "fx-steps",
@@ -224,6 +224,42 @@ flux_ws_server <- function(id, dark = shiny::reactive(FALSE)) {
       if (is.null(b) || is.null(r) || is.null(p$cal)) { wb <- openxlsx::createWorkbook(); openxlsx::addWorksheet(wb, "Nothing to export"); openxlsx::writeData(wb, 1, if (is.null(b) || is.null(r)) "Tick at least one sample first." else "The batch needs a proton calibration first."); openxlsx::saveWorkbook(wb, file, overwrite = TRUE); note("The workbook needs a proton calibration and at least one sample."); return() }
       shiny::withProgress(message = "Writing the workbook", value = 0.5, flux_workbook(file, b$name, b$date, r, p$s, p$cal, if (!is.null(c$cal)) c$s, c$cal, set()))
     })
+    # ---- The table as a publication table --------------------------------------------------------
+    # The samples with where each run started and finished, or the calibration points, in two
+    # levels of detail.
+    # Only the table goes in the image: how the numbers were made belongs in the methods.
+    tbl_spec <- function(style) {
+      full <- identical(style, "full")
+      if (view() == "tr") {
+        sm <- samples(); if (!length(sm)) return(NULL)
+        l <- levels_(); w <- tips()
+        d <- data.frame(No = vapply(sm, function(x) if (is.na(x$num)) NA_integer_ else as.integer(x$num), 0L),
+          Sample = vapply(sm, `[[`, "", "name"),
+          Start_mM = if (is.null(l)) NA_real_ else l[, "start"], End_mM = if (is.null(l)) NA_real_ else l[, "end"],
+          Used = vapply(sm, function(x) isTRUE(x$on), TRUE),
+          Note = if (length(w) == length(sm)) w else "", File = vapply(sm, `[[`, "", "file"), stringsAsFactors = FALSE)
+        if (!full && any(d$Used)) d <- d[d$Used, , drop = FALSE]
+        if (!nrow(d)) return(NULL)
+        d$Change_mM <- d$End_mM - d$Start_mM
+        return(cg_tbl_from_df(d,
+          cols = if (full) c(No = "No.", Sample = "Sample", Start_mM = "Start (mM)", End_mM = "End (mM)",
+                             Change_mM = "Change (mM)", Used = "Used", Note = "Note", File = "File")
+                 else c(No = "No.", Sample = "Sample", Start_mM = "Start (mM)", End_mM = "End (mM)", Change_mM = "Change (mM)")))
+      }
+      w <- cal_now(); if (is.null(w)) return(NULL)
+      pr <- w$kind == "proton"; q <- .flux_points(w)
+      d <- data.frame(Step = seq_along(q$x) - 1L, X = q$x, FU = w$p$F,
+                      Inv = if (pr) q$y else NA_real_, Used = w$use,
+                      Time_s = sprintf("%.0f–%.0f", w$p$from, w$p$to), stringsAsFactors = FALSE)
+      if (!full && any(d$Used)) d <- d[d$Used, , drop = FALSE]
+      if (!nrow(d)) return(NULL)
+      xh <- if (pr) "[H⁺] (mM)" else "SPQ (µM)"
+      cg_tbl_from_df(d,
+        cols = c(Step = "Step", X = xh, FU = "FU", if (pr && full) c(Inv = "1/FU"),
+                 if (full) c(Used = "Used", Time_s = "Time (s)")))
+    }
+    cg_table_wire(input, output, session, tbl_spec, "Proton_flux", "Export the table as a figure")
+
     output$dl_csv <- shiny::downloadHandler(filename = function() paste0(safe(batch()$name %||% ""), "_", if (view() != "tr") view() else if (as_h()) "H" else "fluorescence", ".csv"), content = function(file) {
       d <- if (view() == "tr") (if (as_h()) hplus() else raw()) else { w <- cal_now(); if (!is.null(w)) { q <- .flux_points(w); x <- data.frame(Step = seq_along(q$x) - 1, q$x, FU = w$p$F, Used = ifelse(w$use, "yes", "no")); names(x)[2] <- if (w$kind == "cap") "SPQ_uM" else "H_mM"; x } }; utils::write.csv(if (is.null(d)) data.frame(Note = "Nothing to export") else { if ("Time" %in% names(d)) d$Time <- round(d$Time, 1); d }, file, row.names = FALSE, na = "") })
     shiny::observeEvent(input$export_open, shiny::showModal(export_modal(ns, c(tr = "Export the traces", proton = "Export the proton calibration", cap = "Export the capacity calibration")[[view()]], show_range = FALSE, size = if (view() == "tr") c(150, 90) else c(170, 75), hint = "Figures are drawn white with black axes and show the same as the screen."))); export_preset_observer(input, session)

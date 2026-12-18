@@ -111,7 +111,8 @@ deconv_ws_ui <- function(id) {
       sw("tab", c("Melts" = "melts", "Repeats" = "reps"), "Table"),
       shiny::uiOutput(ns("copy_btn"), inline = TRUE),
       shiny::downloadButton(ns("dl_csv"), "CSV", class = "cg-btn"),
-      shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn")),
+      shiny::downloadButton(ns("dl_xlsx"), "Excel", class = "cg-btn"),
+      cg_table_button(ns)),
     dock = shiny::tagList(
       shiny::conditionalPanel("input.tab != 'reps'", ns = ns, reactable::reactableOutput(ns("melt_tbl"))),
       shiny::conditionalPanel("input.tab == 'reps'", ns = ns, style = "display:none", reactable::reactableOutput(ns("rep_tbl")))),
@@ -458,6 +459,23 @@ deconv_ws_server <- function(id, dark = shiny::reactive(FALSE), share = NULL) {
     output$copy_btn <- shiny::renderUI({
       cg_copy_button(cpm_tsv(if (identical(input$tab, "reps")) reps_df() else melts_df()))
     })
+    # ---- The table as a publication table --------------------------------------------------------
+    # Whichever tab is showing. Essential keeps each melt's Tm and share of the signal; full
+    # detail keeps every column.
+    # Only the table goes in the image: how the numbers were made belongs in the methods.
+    tbl_spec <- function(style) {
+      reps <- identical(input$tab, "reps")
+      d <- if (reps) reps_df() else melts_df()
+      if (is.null(d) || !nrow(d) || (!is.null(d$Note) && ncol(d) == 1)) return(NULL)
+      if (identical(style, "full")) return(cg_tbl_from_df(d))
+      cg_tbl_from_df(d, cols = if (reps)
+        c(Protein = "Protein", Condition = "Condition", n = "n", Shifted_share_pct = "Shifted share (%)",
+          Shifted_share_SD = "SD", Unbound_Tm_C = "Unbound Tm (°C)", Main_or_shifted_Tm_C = "Shifted Tm (°C)")
+        else c(Sample = "Sample", Melt = "Melt", Tm_C = "Tm (°C)", Share_of_signal_pct = "Share (%)",
+               Width_C = "Width (°C)"))
+    }
+    cg_table_wire(input, output, session, tbl_spec, "CPM_melts", "Export the table as a figure")
+
     output$dl_csv <- shiny::downloadHandler(
       filename = function() ts_filename(if (identical(input$tab, "reps")) "CPM_melt_repeats" else "CPM_melts", "csv"),
       content = function(file) utils::write.csv(if (identical(input$tab, "reps")) reps_df() else melts_df(), file, row.names = FALSE, na = ""))

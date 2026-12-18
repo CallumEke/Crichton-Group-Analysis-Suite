@@ -3205,10 +3205,10 @@
   },
   "files": {
     "app.R": {
-      "checksum": "4e55c7f9848bdbe0a646035e7dff3d3f"
+      "checksum": "360e27c689358c99ae9b4715cda5038b"
     },
     "global.R": {
-      "checksum": "2b48d92162e8bb801933b36f06bbf113"
+      "checksum": "07e9c24ce8c957044b3ef37554a70e58"
     },
     "inst/analytics/plot_akta_improved.R": {
       "checksum": "d89b318fd3e1654e54427d7e4677c0fd"
@@ -3252,6 +3252,51 @@
     "inst/examples/cpm_qc_rep3.csv": {
       "checksum": "6fe2968dee98de2cbd26df75d6b56a38"
     },
+    "inst/examples/fida/[0 uM] Protein_0uM-01-01-2000-00-01.txt": {
+      "checksum": "5ff64330f7fd555ecc8c5055e7508766"
+    },
+    "inst/examples/fida/[0 uM] Protein_0uM-01-01-2000-00-02.txt": {
+      "checksum": "c89f132d499facea8f32d313824c693c"
+    },
+    "inst/examples/fida/[0 uM] Protein_0uM-01-01-2000-00-03.txt": {
+      "checksum": "7a984ce3820d2b62ade517e791260604"
+    },
+    "inst/examples/fida/[151 uM] Protein_151uM-01-01-2000-00-13.txt": {
+      "checksum": "d3149bb8685aa6e81a349fbc68fdf770"
+    },
+    "inst/examples/fida/[151 uM] Protein_151uM-01-01-2000-00-14.txt": {
+      "checksum": "9f587514a24e896b1ce7c9d35bedf5a2"
+    },
+    "inst/examples/fida/[151 uM] Protein_151uM-01-01-2000-00-15.txt": {
+      "checksum": "09d387bf4ebb21ba70d707ef4f4a13b1"
+    },
+    "inst/examples/fida/[16.9 uM] Protein_16.9uM-01-01-2000-00-07.txt": {
+      "checksum": "7fbfe0986bd42b4e3d4d3194cd9923b6"
+    },
+    "inst/examples/fida/[16.9 uM] Protein_16.9uM-01-01-2000-00-08.txt": {
+      "checksum": "7847265074939009ad53a9b44aa822e5"
+    },
+    "inst/examples/fida/[16.9 uM] Protein_16.9uM-01-01-2000-00-09.txt": {
+      "checksum": "305475f8368278467dbf0de2e8f05ca6"
+    },
+    "inst/examples/fida/[4.41 uM] Protein_4.41uM-01-01-2000-00-04.txt": {
+      "checksum": "f5f84898c6148e240f02930352553e9a"
+    },
+    "inst/examples/fida/[4.41 uM] Protein_4.41uM-01-01-2000-00-05.txt": {
+      "checksum": "4d85ae9529310464c64dcbc885cd19d1"
+    },
+    "inst/examples/fida/[4.41 uM] Protein_4.41uM-01-01-2000-00-06.txt": {
+      "checksum": "a457a2277500ae42c5b5215ef4767ef6"
+    },
+    "inst/examples/fida/[58.5 uM] Protein_58.5uM-01-01-2000-00-10.txt": {
+      "checksum": "b4e6b31c72e3b99acee3b417ff6c9480"
+    },
+    "inst/examples/fida/[58.5 uM] Protein_58.5uM-01-01-2000-00-11.txt": {
+      "checksum": "6112e984df9d25d11defa2b1c48ae1a0"
+    },
+    "inst/examples/fida/[58.5 uM] Protein_58.5uM-01-01-2000-00-12.txt": {
+      "checksum": "0639e45a8d3d4d74ed2c17223db017e5"
+    },
     "inst/examples/gel_example.tif": {
       "checksum": "56dfeeade6828853c4837388580bb96e"
     },
@@ -3285,6 +3330,9 @@
     "R/cpm_runs.R": {
       "checksum": "996c37296a6f514a3873c8bd00185012"
     },
+    "R/fida.R": {
+      "checksum": "124d32e2de3c39804b057b54a72ee48c"
+    },
     "R/flux.R": {
       "checksum": "eebcf95686190ae4dcd86d7a6e8a31f3"
     },
@@ -3315,47 +3363,62 @@
     "R/shell.R": {
       "checksum": "49c0bea4704c179fc2841d7ca54e2de8"
     },
+    "R/table_figure.R": {
+      "checksum": "187243aa979224718567933f90e06e73"
+    },
     "R/tools.R": {
-      "checksum": "0afdbee70db6c26ce918c71a3c8ed383"
+      "checksum": "f090e868c1695959fc305762219cb5d3"
     },
     "R/utils_theme.R": {
       "checksum": "92042781aaa4c7cb0415872ff4698df5"
     },
     "R/ws_a280.R": {
-      "checksum": "8dccd85d07d90bf1af6c90ebb2a6d7ce"
+      "checksum": "ed8fc2d60f683af18bc27a0e3bc47802"
     },
     "R/ws_akta.R": {
-      "checksum": "f028f6698b4fe578628472d5d81736e7"
+      "checksum": "86f09b0f0bedb800a1d740f58d2720a6"
     },
     "R/ws_avg.R": {
-      "checksum": "137ef22fbff71f205f9fc258ed8398bb"
+      "checksum": "a28b6b9785524966fd277404fba7acff"
     },
     "R/ws_bca.R": {
-      "checksum": "9d14e024ea549648bbf33fc2b352102b"
+      "checksum": "6db756030a4f28531f47d408c4064059"
     },
     "R/ws_contour.R": {
-      "checksum": "91c5b38174700d253f37eda51f6721ee"
+      "checksum": "56c97b517138a25d9659b0beaca70bd0"
     },
     "R/ws_deconv.R": {
-      "checksum": "ab1ba6fd0ed5097cfaca34a554674669"
+      "checksum": "2d306857e8bc8c0e838e459cc8c8aa3e"
     },
     "R/ws_dens.R": {
-      "checksum": "6943f5c5fe970c19562ed809ef6c9e5f"
+      "checksum": "5291f48795ec891708e94b2101444f93"
+    },
+    "R/ws_fida.R": {
+      "checksum": "6b25fd56784474ce641700c0c4a06708"
+    },
+    "R/ws_fida_bind.R": {
+      "checksum": "404fb44adc1b2b8ec465301ec0351c30"
+    },
+    "R/ws_fida_fit.R": {
+      "checksum": "7ec047054fcadfc6ccdd9c38039bc32d"
+    },
+    "R/ws_fida_plot.R": {
+      "checksum": "b020f6fe6a01d5ff1118ed861f12381b"
     },
     "R/ws_flux.R": {
-      "checksum": "bcd9f39140e9d338ebfdc7d02a1d34ff"
+      "checksum": "66c2648e565c66ed50dce3f7397ce878"
     },
     "R/ws_gel.R": {
-      "checksum": "421d3e8536422713c04b40a6fec234b8"
+      "checksum": "1bb786fd3d18ff434c0925d49e586a27"
     },
     "R/ws_measure.R": {
       "checksum": "c9986df0129689e912d61c837f59a1bd"
     },
     "R/ws_mw.R": {
-      "checksum": "704be5ff39d408c464f252f37e41162c"
+      "checksum": "fab36e62727986740bd03c88d1087eb7"
     },
     "R/ws_qc.R": {
-      "checksum": "b5b029a0cdc46943f953ae0a072c3428"
+      "checksum": "0abb33749b3d28a9092993631e5cecc5"
     },
     "R/ws_quant.R": {
       "checksum": "861e19357760a6285cd7b9c45d7beaf3"
@@ -3364,7 +3427,7 @@
       "checksum": "7933c0d0145047b735ef5a3a45b43fb3"
     },
     "README.md": {
-      "checksum": "93d2725e1529bee362d9d7b4e08e9a59"
+      "checksum": "7330bc8b41d2dcadf0c1b98fd7ec111d"
     },
     "www/custom.js": {
       "checksum": "0380f9eb595066c7edc6e8ca24be8ffa"
@@ -3373,7 +3436,7 @@
       "checksum": "f3c399c5546fb6c83ff0a55e2f4e528d"
     },
     "www/suite.css": {
-      "checksum": "1e3f231f69716f1ca1e5222f2c861704"
+      "checksum": "4390128a3b6eead2e2b0ace6134d06e2"
     }
   },
   "users": null

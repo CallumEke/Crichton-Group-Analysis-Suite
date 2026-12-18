@@ -95,6 +95,7 @@ app_dir <- tryCatch({
 # -- Shared utilities ---------------------------------------------------------
 source(file.path(app_dir, "R", "utils_theme.R"))
 source(file.path(app_dir, "R", "shell.R"))         # redesigned shell: theme, layout, export dialog
+source(file.path(app_dir, "R", "table_figure.R"))  # results tables drawn as publication figures
 source(file.path(app_dir, "R", "tools.R"))         # the list of tools, for the toolbar and the start page
 
 # -- Analytic helpers ---------------------------------------------------------
@@ -122,6 +123,6 @@ for (f in c("softmax_bca_improved.R",
 
 # -- Modules ------------------------------------------------------------------
 for (m in c("mod_home", "ws_akta", "ws_bca", "ws_a280", "ws_quant", "gel_figure", "gel_image", "gel_find", "gel_measure", "ws_gel", "cpm_runs", "melt_fit", "peak_avg", "ws_qc", "ws_avg", "ws_contour", "ws_deconv",
-            "ws_measure", "ws_mw", "ws_dens", "xl_charts", "flux", "flux_xlsx", "ws_flux")) {
+            "ws_measure", "ws_mw", "ws_dens", "xl_charts", "flux", "flux_xlsx", "ws_flux", "fida", "ws_fida", "ws_fida_fit", "ws_fida_plot", "ws_fida_bind")) {
   source(file.path(app_dir, "R", paste0(m, ".R")))
 }

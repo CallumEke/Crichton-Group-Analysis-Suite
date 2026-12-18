@@ -19,13 +19,19 @@
 # are the wells.
 GEL_EXAMPLE <- list(
   band_x = 90, band_y = c(171, 249, 324, 376, 469, 538, 634, 679, 763),
-  lane_x = c(194, 297, 395, 497, 600, 702, 800, 900), lane_y = 5, size = c(1093, 800))
+  lane_x = c(90, 194, 297, 395, 497, 600, 702, 800, 900), lane_y = 5, size = c(1093, 800))   # the ladder's lane first
 .gel_example <- function(file) {
   base <- if (exists("app_dir", envir = globalenv())) get("app_dir", envir = globalenv()) else getwd()
   p <- unique(c(file.path(base, "inst", "examples", file), file.path("inst", "examples", file))); p <- p[file.exists(p)][1]
   if (is.na(p)) NULL else p
 }
 .gel_no_lanes <- function() data.frame(id = character(0), x = numeric(0), y = numeric(0), name = character(0), stringsAsFactors = FALSE)
+# Where the ladder's lane crosses height t of the view, from its marked bands. NULL with fewer than two.
+.gel_ladder_lane <- function(p, lad, t) {
+  if (is.null(lad)) return(NULL); v <- gel_to_view(p, lad$x, lad$y); k <- is.finite(v$x) & is.finite(v$y); if (sum(k) < 2) return(NULL)
+  x <- if (diff(range(v$y[k])) > 1) stats::predict(stats::lm(x ~ y, data.frame(x = v$x[k], y = v$y[k])), data.frame(y = t))[[1]] else mean(v$x[k])
+  gel_from_view(p, x, t)
+}
 .gel_new_doc <- function() list(panels = list(), lanes = .gel_no_lanes(), rows = list(), hl = list(h1 = list(spec = "", colour = GEL_HL_COLOURS[1])))
 
 # The figure on screen (drawn by www/gel.js).
@@ -163,8 +169,15 @@ gel_ws_server <- function(id, dark = shiny::reactive(FALSE), share = NULL) {
         p <- d$panels[[i]]; z <- dat[[i]]; mw <- p$ladder$bands$mw; if (is.null(z)) next; main <- identical(i, names(d$panels)[1]); a <- tryCatch(gel_auto(z$g, p, mw, ladder = length(mw) > 3), error = function(e) { message("[Gel] finding failed: ", conditionMessage(e)); NULL }); if (is.null(a)) next
         if (is.null(a$ladder) && !is.null(z$lad)) { b <- tryCatch(gel_auto(z$lad, .gel_panel("l", "", z$lad$W, z$lad$H), mw), error = function(e) NULL); if (!is.null(b$ladder)) { s <- z$g$W / z$lad$W; a$ladder <- transform(b$ladder, x = x * s, y = y * s); w <- b$lanes$w[b$lanes$ladder]; if (length(w)) a$lanes <- tryCatch(gel_auto(z$g, p, mw, width = w[1] / 1.1 * s)$lanes, error = function(e) a$lanes) } }
         if (!is.null(a$ladder)) p$ladder$bands[, c("x", "y")] <- a$ladder[, c("x", "y")] else p$ladder$bands[, c("x", "y")] <- NA_real_
-        if (main) { L <- a$lanes; if (p$rot == 0 && a$turn != 0) p$rot <- a$turn; d$panels[[i]] <- p; N <- .gel_no_lanes(); old <- d$lanes
-          if (NROW(L)) { L <- L[!L$ladder, , drop = FALSE]; if (nrow(L)) { t <- 0.03 * .gel_view(p)[4]; q <- lapply(seq_len(nrow(L)), function(k) gel_from_view(p, gel_lane_x(p, L[k, ], t), t)); N <- data.frame(id = vapply(seq_len(nrow(L)), function(k) uid("l"), ""), x = vapply(q, `[[`, 0, "x"), y = vapply(q, `[[`, 0, "y"), name = "", stringsAsFactors = FALSE); for (k in seq_len(nrow(N))) if (nrow(old)) { j <- which.min(abs(old$x - N$x[k])); if (abs(old$x[j] - N$x[k]) < 0.4 * L$w[k]) N[k, c("id", "name")] <- old[j, c("id", "name")] } } }
+        if (main) { L <- a$lanes; if (p$rot == 0 && a$turn != 0) p$rot <- a$turn; d$panels[[i]] <- p; old <- d$lanes
+          # Every lane, the ladder's too, so it can be labelled. A ladder read from the membrane's photo may not show
+          # on the blot, and a faint one may not be found as a lane: then its lane is put where its bands are.
+          t <- 0.03 * .gel_view(p)[4]; q <- lapply(seq_len(NROW(L)), function(k) gel_from_view(p, gel_lane_x(p, L[k, ], t), t))
+          x <- vapply(q, `[[`, 0, "x"); y <- vapply(q, `[[`, 0, "y"); w <- if (NROW(L)) L$w else numeric(0)
+          m <- .gel_ladder_lane(p, a$ladder, t); wl <- if (length(w)) stats::median(w) else 0.04 * .gel_view(p)[3]
+          if (!is.null(m) && !any(sqrt((x - m$x)^2 + (y - m$y)^2) < 0.5 * wl)) { x <- c(x, m$x); y <- c(y, m$y); w <- c(w, wl) }
+          N <- data.frame(id = vapply(seq_along(x), function(k) uid("l"), ""), x = x, y = y, name = rep("", length(x)), stringsAsFactors = FALSE)
+          for (k in seq_len(nrow(N))) if (nrow(old)) { j <- which.min(abs(old$x - N$x[k])); if (abs(old$x[j] - N$x[k]) < 0.4 * w[k]) N[k, c("id", "name")] <- old[j, c("id", "name")] }
           d$lanes <- N; found(list(id = i, n = sum(is.finite(p$ladder$bands$y)), lanes = nrow(N), boxes = a$boxes, turn = a$turn)) }
         d$panels[[i]] <- p })
       d$touched <- FALSE; d
@@ -181,7 +194,7 @@ gel_ws_server <- function(id, dark = shiny::reactive(FALSE), share = NULL) {
     if (!is.null(share)) shiny::observe({ d <- doc(); p <- if (length(d$panels)) d$panels[[1]]; share$annotate <- if (is.null(p) || p$example || is.null(dat[[p$id]])) NULL else list(name = p$file, g = dat[[p$id]]$g, p = p, lanes = d$lanes, lad = p$ladder$bands, ltype = p$ladder$type) })
     output$take_ui <- shiny::renderUI(if (!is.null(share) && !is.null(share$measure)) shiny::div(class = "nv-links other", shiny::tags$a(onclick = .js_event(ns("take"), "Math.random()"), "Use the gel open in Measure")))
     shiny::observeEvent(input$take, { s <- share$measure; if (is.null(s)) return(); pid <- uid("p"); assign(pid, s$g$img, envir = imgs); assign(pid, list(g = s$g, lad = NULL), envir = dat); p <- .gel_panel(pid, "Gel", s$g$W, s$g$H, s$name); for (k in c("rot", "flip", "black", "white", "invert")) p[[k]] <- s$p[[k]]; p["crop"] <- list(s$p$crop); p$ladder <- .gel_ladder(s$ltype, s$lad$mw); p$ladder$bands[, c("x", "y")] <- s$lad[, c("x", "y")]
-      d <- .gel_new_doc(); L <- s$lanes[s$lanes$role != "ladder", , drop = FALSE]; d$panels[[pid]] <- p; if (nrow(L)) d$lanes <- data.frame(id = vapply(seq_len(nrow(L)), function(k) uid("l"), ""), x = L$x, y = L$y, name = L$name, stringsAsFactors = FALSE); d$touched <- TRUE; active(list()); found(list()); change(d, boxes = TRUE); sel(pid) })
+      d <- .gel_new_doc(); L <- s$lanes; d$panels[[pid]] <- p; if (nrow(L)) d$lanes <- data.frame(id = vapply(seq_len(nrow(L)), function(k) uid("l"), ""), x = L$x, y = L$y, name = L$name, stringsAsFactors = FALSE); d$touched <- TRUE; active(list()); found(list()); change(d, boxes = TRUE); sel(pid) })
     load_example <- function() {
       fg <- .gel_example("gel_example.tif"); fb <- .gel_example("western_example.jpg")
       if (is.null(fg)) { note("The example image is missing from inst/examples.", "error"); return() }
